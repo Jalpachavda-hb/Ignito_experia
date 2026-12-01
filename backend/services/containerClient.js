@@ -5,6 +5,7 @@ import { updateSession } from "./sessionRepository.js";
 import { executeCode } from "./ExecutionService.js";
 import { executeViaSsm } from "./executeCommandService.js";
 import crypto from "crypto";
+import { dotnetStarterKey, normalizeDotnetSubtype } from "./dotnetProjectSwitch.js";
 import path from "path";
 
 const activeS3Bootstraps = new Set();
@@ -158,9 +159,13 @@ const buildHeaders = (session) => {
 /* --- SSM FALLBACK HELPERS --- */
 
 export const getStarterAssetKey = (session) => {
-  if (session?.starterAssetKey) return session.starterAssetKey;
   const labId = (session?.labId || "").toLowerCase();
   const labType = (session?.labType || "").toLowerCase();
+  // .NET: the session's subtype decides (Console and MVC have separate templates); a stored key
+  // left over from before a Console/MVC switch must never win over it.
+  const configuredSubtype = normalizeDotnetSubtype(session?.dotnetSubtype || session?.subtype || session?.Subtype);
+  if (configuredSubtype && (labType === "dotnet" || labId.includes("dotnet"))) return dotnetStarterKey(configuredSubtype);
+  if (session?.starterAssetKey) return session.starterAssetKey;
 
   const isAndroid = labId === "mobile-app-lab" || labId === "android" || labType === "android";
   const isDotnet = labType === "dotnet" || labId === "dotnet-lab" || labId.includes("dotnet");
@@ -177,7 +182,7 @@ export const getStarterAssetKey = (session) => {
     } else {
       isMvc = labId.includes("mvc") || labId.includes("mvc-app") || labType.includes("mvc");
     }
-    return isMvc ? "lab-assets/dotnet/mvc/latest.tar.gz" : "lab-assets/dotnet/console-snippet/latest.tar.gz";
+    return dotnetStarterKey(isMvc ? "mvc" : "console");
   }
   if (isDataScience) {
     return "lab-assets/datascience/notebook/latest.tar.gz";
@@ -677,7 +682,12 @@ export const getFilesFromContainer = async (session) => {
       } else if (response.ok) {
         recordHttpSuccess();
         const filesList = await response.json();
-        if (starterKey && (!filesList || filesList.length === 0)) {
+        // Only for sessions the bootstrap service never handled (no bootstrapState, e.g. hydrated
+        // after a restart). A bootstrapped workspace that lists empty is the student's real state:
+        // re-extracting the starter archive there would overwrite their work, and during a running
+        // bootstrap it would be a second, concurrent initialization.
+        const neverBootstrapped = !session.bootstrapState && !session.isBootstrapped;
+        if (starterKey && neverBootstrapped && (!filesList || filesList.length === 0)) {
           if (!activeS3Bootstraps.has(session.sessionId)) {
             activeS3Bootstraps.add(session.sessionId);
             console.log(`[getFilesFromContainer] Workspace empty. Triggering S3 bootstrap for session ${session.sessionId}...`);

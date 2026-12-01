@@ -1420,6 +1420,10 @@ export default function MyLabs() {
         open={Boolean(detailsLab)}
         onOpenChange={(open) => !open && setDetailsLabId(null)}
         onSelectLab={(id) => setDetailsLabId(id)}
+        onStart={handleStartLab}
+        onPurchase={handlePurchaseTokens}
+        isStarting={Boolean(detailsLab && startingLabId === detailsLab.id)}
+        hasActiveSession={Boolean(detailsLab && isLabActive(detailsLab))}
       />
 
       {/* Warning Modal */}

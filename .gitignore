@@ -148,3 +148,5 @@ uploads/*
 
 # Downloaded tools / binaries
 bin/
+# Owner-uploaded lab documents (private, never committed)
+ignito_Experia_Main_Dashboard/Backend/private_storage/

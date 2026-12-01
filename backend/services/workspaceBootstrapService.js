@@ -11,12 +11,20 @@ import { getLabById } from "../config/labs.js";
 import { ENV } from "../config/env.js";
 import { executeCode } from "./ExecutionService.js";
 import { executeViaSsm } from "./executeCommandService.js";
-import { invalidateWorkspaceIndex, clearSessionFiles, clearDiskWorkspace, listFiles } from "./fileRepository.js";
+import { clearDiskWorkspace, listFiles, replayPendingSaves, fitFilesToBudget } from "./fileRepository.js";
+import { withSessionLock, runWhileSwitching } from "../lib/workspaceState.js";
 import labSessionRepository from "../repositories/LabSessionRepository.js";
+import { ExecuteCommand } from "../execution/ExecuteCommand.js";
+import { HttpError } from "../lib/errors.js";
+import { switchProjectScript, parseSwitchOutput, SWITCH_ERROR_MESSAGES, dotnetStarterKey, normalizeDotnetSubtype } from "./dotnetProjectSwitch.js";
+import { dedupeRootProgramScript } from "./mvc/mvcScripts.js";
 
 const execAsync = promisify(exec);
+
+const isMvcBootstrap = (session) =>
+  normalizeDotnetSubtype(session?.dotnetSubtype || session?.subtype || session?.Subtype) === "mvc";
 const BOOTSTRAP_VERSION = "1.0.0";
-const BOOTSTRAP_TIMEOUT_MS = 120000; // 120 seconds
+const BOOTSTRAP_TIMEOUT_MS = Number(process.env.WORKSPACE_BOOTSTRAP_TIMEOUT_MS || 120000); // per window
 
 const checkPort = (host, port) => {
   return new Promise((resolve) => {
@@ -81,6 +89,14 @@ const extractTar = async (tarPath, destDir) => {
 
 // Data-driven template configuration resolver
 const getTemplateConfig = (session, lab) => {
+  // 0. .NET: Console and MVC each have their own template; the session's subtype decides, even
+  //    when the lab definition names one template (it cannot serve both projects).
+  const dotnetSubtype = normalizeDotnetSubtype(session.dotnetSubtype || session.subtype || session.Subtype);
+  const sessionLabId = (session.labId || "").toLowerCase();
+  if (dotnetSubtype && ((session.labType || "").toLowerCase() === "dotnet" || sessionLabId.includes("dotnet"))) {
+    return { assetKey: dotnetStarterKey(dotnetSubtype), requiredFiles: ["Program.cs"] };
+  }
+
   // 1. Check data-driven overrides in lab definition
   if (lab?.requiresStarterFiles || lab?.starterAssetKey || lab?.runtime?.bootstrap?.assetKey) {
     const assetKey = lab.starterAssetKey || lab.runtime.bootstrap?.assetKey;
@@ -111,13 +127,7 @@ const getTemplateConfig = (session, lab) => {
     } else {
       isMvc = labId.includes("mvc") || labId.includes("mvc-app") || labType.includes("mvc");
     }
-    return isMvc ? {
-      assetKey: "lab-assets/dotnet/mvc/latest.tar.gz",
-      requiredFiles: ["Program.cs"],
-    } : {
-      assetKey: "lab-assets/dotnet/console-snippet/latest.tar.gz",
-      requiredFiles: ["Program.cs"],
-    };
+    return { assetKey: dotnetStarterKey(isMvc ? "mvc" : "console"), requiredFiles: ["Program.cs"] };
   }
 
   if (isDataScience) {
@@ -192,10 +202,9 @@ if [ -f "$TMP_TAR" ]; then
     done
 
     if [ "${isMvc ? "1" : "0"}" = "1" ]; then
-        # MVC Lab: All starter files come directly from S3 (MyWebApp, Controllers, Models, Views, wwwroot, Program.cs)
-        if [ -f "$DEST_DIR/MyWebApp/Program.cs" ] && [ ! -f "$DEST_DIR/Program.cs" ]; then
-            cp -f "$DEST_DIR/MyWebApp/Program.cs" "$DEST_DIR/Program.cs" 2>/dev/null || true
-        fi
+        # MVC Lab: all starter files come directly from S3 (MyWebApp/...). The project's
+        # Program.cs is NOT copied to the workspace root any more: that created a second
+        # Program.cs in the file tree that the build never compiled.
         if [ -d "/workspace" ] && [ "$DEST_DIR" != "/workspace" ]; then
             cp -ru "$DEST_DIR"/* /workspace/ 2>/dev/null || true
         fi
@@ -340,8 +349,23 @@ const verifyLocalWorkspace = (localDestDir, requiredFiles) => {
   console.log(`[WorkspaceBootstrap] Local workspace verification PASSED.`);
 };
 
+// Two overlapping status polls can both read bootstrapState NOT_STARTED before either writes
+// BOOTSTRAPPING (the DB flag is check-then-set, not atomic). Within this process the second call
+// joins the first instead of starting a second unpack. Not a distributed lock: see
+// lib/workspaceState.js.
+const bootstrapsInFlight = new Map();
+
+export const bootstrap = (session, netInfo = null) => {
+  const sessionId = session?.sessionId;
+  const running = bootstrapsInFlight.get(sessionId);
+  if (running) return running;
+  const promise = bootstrapOnce(session, netInfo).finally(() => bootstrapsInFlight.delete(sessionId));
+  bootstrapsInFlight.set(sessionId, promise);
+  return promise;
+};
+
 // Main bootstrap execution
-export const bootstrap = async (session, netInfo = null) => {
+const bootstrapOnce = async (session, netInfo = null) => {
   const sessionId = session.sessionId;
 
   // Re-fetch session to ensure fresh state check
@@ -369,6 +393,7 @@ export const bootstrap = async (session, netInfo = null) => {
     console.warn(`[WorkspaceBootstrap] Previous bootstrap for session ${sessionId} hung or timed out. Re-initiating.`);
   }
 
+  const bootstrapT0 = Date.now();
   // Atomically update DB status to BOOTSTRAPPING to acquire lock
   await updateSession(sessionId, {
     bootstrapState: "BOOTSTRAPPING",
@@ -513,21 +538,34 @@ export const bootstrap = async (session, netInfo = null) => {
     }
   };
 
-  const runWithTimeout = async () => {
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("Bootstrap timed out (exceeded 120s limit)")), BOOTSTRAP_TIMEOUT_MS)
-    );
-    await Promise.race([runBootstrapOnce(), timeoutPromise]);
+  // A timed-out attempt is still running (it cannot be cancelled). Starting a retry next to it
+  // would unpack twice at once, so a slow attempt gets one more window to finish instead; a retry
+  // only follows an attempt that actually ended with an error.
+  const withinWindow = (attempt) => {
+    let timer;
+    const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve("TIMEOUT"), BOOTSTRAP_TIMEOUT_MS); });
+    return Promise.race([attempt.then(() => "DONE"), timeout]).finally(() => clearTimeout(timer));
+  };
+  const runAttempt = async () => {
+    const attempt = runBootstrapOnce();
+    if ((await withinWindow(attempt)) === "DONE") return;
+    console.warn(`[WorkspaceBootstrap] Bootstrap for ${sessionId} exceeded ${BOOTSTRAP_TIMEOUT_MS / 1000}s; waiting for the same attempt instead of starting a parallel one.`);
+    if ((await withinWindow(attempt)) === "DONE") return;
+    attempt.catch(() => {});
+    const err = new Error(`Bootstrap timed out (exceeded ${(2 * BOOTSTRAP_TIMEOUT_MS) / 1000}s)`);
+    err.timedOut = true;
+    throw err;
   };
 
   try {
     // Attempt 1
-    await runWithTimeout();
+    await runAttempt();
   } catch (err) {
-    console.warn(`[WorkspaceBootstrap] First bootstrap attempt failed for session ${sessionId}: ${err.message}. Retrying once...`);
+    console.warn(`[WorkspaceBootstrap] First bootstrap attempt failed for session ${sessionId}: ${err.message}.${err.timedOut ? "" : " Retrying once..."}`);
     try {
+      if (err.timedOut) throw err; // the hung attempt may still be writing: never run a second one
       // Attempt 2 (Exactly one retry)
-      await runWithTimeout();
+      await runAttempt();
     } catch (retryErr) {
       console.error(`[WorkspaceBootstrap] Fatal bootstrap failure (including retry) for session ${sessionId}:`, retryErr.message);
       await updateSession(sessionId, {
@@ -540,176 +578,156 @@ export const bootstrap = async (session, netInfo = null) => {
     }
   }
 
-  // Invalidate in-memory workspace index cache and set READY status
-  invalidateWorkspaceIndex(sessionId);
-  await updateSession(sessionId, {
-    bootstrapState: "READY",
-    lifecycleStage: "EDITOR_READY",
-    isBootstrapped: true,
-    bootstrapCompletedAt: new Date().toISOString(),
-    bootstrapVersion: BOOTSTRAP_VERSION,
-    status: "running",
-    files: null, // Clear/invalidate any files cache in DB
-    message: "Android Lab Ready",
+  // MVC: whatever extracted the starter (the container agent's /bootstrap or the SSM script), the
+  // workspace must hold exactly one Program.cs (see dedupeRootProgramScript). Best effort: a
+  // failure here only leaves a duplicate that the next MVC Build/Run removes.
+  if (isMvcBootstrap(freshSession) && freshSession.taskArn) {
+    try {
+      const res = await ExecuteCommand.execute(freshSession, `mvc_dedupe_${Date.now().toString(36)}`, {
+        path: "/tmp/vlab-mvc-dedupe.sh",
+        content: dedupeRootProgramScript(),
+        language: "shell",
+        labType: "linux",
+        action: "run",
+      });
+      const changed = String(res?.output || "").match(/@@MVC dedupe=(\w+)/);
+      if (changed) console.log(`[WorkspaceBootstrap] ${sessionId}: duplicate root Program.cs ${changed[1]}.`);
+    } catch (err) {
+      console.warn(`[WorkspaceBootstrap] ${sessionId}: Program.cs duplicate check skipped: ${err.message}`);
+    }
+  }
+
+  // Finish atomically with respect to saves (upsertFile takes the same lock). Files the student
+  // saved while the archive was being extracted were kept in the session store (syncPending);
+  // write them over the extracted starter files, then mark the workspace READY. Starter-only
+  // cache entries are dropped so the next listing reads the real container tree.
+  await withSessionLock(sessionId, async () => {
+    const latest = (await getSession(sessionId)) || freshSession;
+    const saved = (Array.isArray(latest.files) ? latest.files : []).filter((f) => f?.savedAt);
+    const replayed = await replayPendingSaves({ ...latest, status: "running" }, saved);
+    const pending = replayed.filter((f) => f.syncPending).length;
+    let filesToStore = replayed;
+    try {
+      filesToStore = fitFilesToBudget(replayed).files;
+    } catch (err) {
+      console.warn(`[WorkspaceBootstrap] ${sessionId}: ${err.message}`);
+    }
+    if (saved.length) {
+      console.log(`[WorkspaceBootstrap] Replayed ${saved.length - pending}/${saved.length} file(s) saved during bootstrap for session ${sessionId}.`);
+    }
+    await updateSession(sessionId, {
+      bootstrapState: "READY",
+      lifecycleStage: "EDITOR_READY",
+      isBootstrapped: true,
+      bootstrapCompletedAt: new Date().toISOString(),
+      bootstrapVersion: BOOTSTRAP_VERSION,
+      status: "running",
+      files: filesToStore,
+      filesIndexed: false,
+      message: "Lab Ready",
+    });
   });
-  console.log(`[WorkspaceBootstrap] Bootstrap COMPLETED and verified successfully for session ${sessionId}. Lifecycle: EDITOR_READY.`);
+  console.log(`[WorkspaceBootstrap] [TIMING] Bootstrap COMPLETED for session ${sessionId} in ${Date.now() - bootstrapT0} ms. Lifecycle: EDITOR_READY.`);
 };
 
-export const switchDotnetSubtypeWorkspace = async (dbSession, targetSubtype) => {
+/**
+ * Console <-> MVC switch of a running .NET session (see services/dotnetProjectSwitch.js).
+ * The container is switched first; the session is only updated when the container confirmed the
+ * switch, so a failure can never leave "Console" selected with the MVC project still in place.
+ * The project being left is kept (stashed in the container), never deleted.
+ */
+export const switchDotnetSubtypeWorkspace = async (dbSession, targetSubtype, { exec } = {}) => {
   const sessionId = dbSession.SessionId;
-  const normalizedSubtype = targetSubtype === "mvc" ? "mvc" : "console";
-  const assetKey = normalizedSubtype === "mvc"
-    ? "lab-assets/dotnet/mvc/latest.tar.gz"
-    : "lab-assets/dotnet/console-snippet/latest.tar.gz";
+  const normalizedSubtype = normalizeDotnetSubtype(targetSubtype) === "mvc" ? "mvc" : "console";
+  const assetKey = dotnetStarterKey(normalizedSubtype);
+  const previousSubtype = normalizeDotnetSubtype(dbSession.Subtype) || null;
 
-  console.log(`[WorkspaceBootstrap] Switching session ${sessionId} to .NET subtype '${normalizedSubtype}' (asset: ${assetKey})`);
+  console.log(`[WorkspaceBootstrap] Switching session ${sessionId} from .NET '${previousSubtype || "unknown"}' to '${normalizedSubtype}' (template: ${assetKey})`);
 
-  // 1. Update MySQL database
-  await labSessionRepository.updateSession(sessionId, { Subtype: normalizedSubtype });
+  // New file writes are refused while the switch runs (isWorkspaceSwitching); writes already
+  // queued finish first (session lock), so nothing is written into the wrong project.
+  try {
+    await runWhileSwitching(sessionId, () =>
+      withSessionLock(sessionId, () => switchProjectLocked({ dbSession, sessionId, normalizedSubtype, assetKey, previousSubtype, exec })),
+    );
+  } catch (err) {
+    if (err?.code === "WORKSPACE_SWITCHING") {
+      throw new HttpError(err.message, 409, { code: "WORKSPACE_SWITCHING", retryable: true });
+    }
+    throw err;
+  }
 
-  // 2. Update memory/DynamoDB session state
+  const files = await listFiles(sessionId, { refresh: true }).catch(() => []);
+  return {
+    success: true,
+    subtype: normalizedSubtype,
+    dotnetSubtype: normalizedSubtype,
+    starterAssetKey: assetKey,
+    files,
+    message: `Switched to .NET ${normalizedSubtype === "mvc" ? "MVC Web App" : "Console App"} successfully.`,
+  };
+};
+
+const switchProjectLocked = async ({ dbSession, sessionId, normalizedSubtype, assetKey, previousSubtype, exec }) => {
   let session = await getSession(sessionId);
   if (!session) {
     session = {
       sessionId,
       labId: dbSession.LabId,
+      userId: dbSession.UserId,
       taskArn: dbSession.TaskArn,
       containerPort: dbSession.ContainerPort,
       publicIp: dbSession.PublicIp,
       status: "running",
     };
   }
-  session.dotnetSubtype = normalizedSubtype;
-  session.subtype = normalizedSubtype;
-  session.starterAssetKey = assetKey;
-  session.files = [];
-  session.isBootstrapped = true;
-  session.bootstrapState = "READY";
+  const taskArn = session?.taskArn || dbSession?.TaskArn || dbSession?.taskArn;
+  if (taskArn) session.taskArn = taskArn;
+
+  const bucket = ENV.testCasesBucket || "vlab-dev-lab-files-0kdrg0q8";
+  const presignedUrl = await getPresignedUrl(bucket, assetKey, ENV.labBootstrapPresignTtlSeconds || 3600);
+
+  if (taskArn) {
+    // Same channel as Build/Run (direct HTTP to the container agent, SSM fallback).
+    const run = exec || ((s, payload) => ExecuteCommand.execute(s, `switch_${sessionId}_${Date.now()}`, payload));
+    const res = await run(session, {
+      action: "run",
+      path: "/tmp/vlab-dotnet-switch.sh",
+      language: "shell",
+      labType: "linux",
+      content: switchProjectScript({ from: previousSubtype, to: normalizedSubtype, templateUrl: presignedUrl }),
+    });
+    const outcome = parseSwitchOutput(res?.output);
+    console.log(`[WorkspaceBootstrap] Switch ${sessionId}:`, JSON.stringify({ ok: outcome.ok, error: outcome.error, kept: outcome.kept, restored: outcome.restored, extracted: outcome.extracted }));
+    if (!outcome.ok) {
+      const reason = (outcome.error && SWITCH_ERROR_MESSAGES[outcome.error]) || res?.error || "the lab container did not confirm the switch";
+      throw new HttpError(`Could not switch to the .NET ${normalizedSubtype === "mvc" ? "MVC" : "Console"} project: ${reason} Your current project was not changed.`, 502, {
+        code: "SUBTYPE_SWITCH_FAILED",
+        reason: outcome.error || null,
+        retryable: true,
+      });
+    }
+  } else {
+    // Local development without ECS: one workspace folder on disk.
+    const root = getLocalWorkspaceRoot();
+    clearDiskWorkspace();
+    const tempTarPath = path.join(root, `switch_${sessionId}.tar.gz`);
+    await downloadFile(presignedUrl, tempTarPath);
+    await extractTar(tempTarPath, root);
+    if (fs.existsSync(tempTarPath)) fs.unlinkSync(tempTarPath);
+  }
+
+  // The container holds the new project: now record it everywhere (MySQL row and session store),
+  // and drop file listings/caches of the previous project. Saved user code is not touched.
+  await labSessionRepository.updateSession(sessionId, { Subtype: normalizedSubtype });
   await updateSession(sessionId, {
     dotnetSubtype: normalizedSubtype,
     subtype: normalizedSubtype,
     starterAssetKey: assetKey,
     files: [],
+    filesIndexed: false,
     bootstrapState: "READY",
+    isBootstrapped: true,
   });
-
-  // 3. Clear cached files in memory and persistent storage
-  clearSessionFiles(sessionId, session);
-  invalidateWorkspaceIndex(sessionId);
-
-  const bucket = ENV.testCasesBucket || "vlab-dev-lab-files-0kdrg0q8";
-  const ttl = ENV.labBootstrapPresignTtlSeconds || 3600;
-  const presignedUrl = await getPresignedUrl(bucket, assetKey, ttl);
-
-  const taskArn = session?.taskArn || dbSession?.TaskArn || dbSession?.taskArn;
-  if (taskArn) {
-    session.taskArn = taskArn;
-  }
-  const isEcs = !!taskArn;
-
-  if (isEcs) {
-    console.log(`[WorkspaceBootstrap] Performing container workspace switch for session ${sessionId}`);
-    const shellScript = `#!/bin/sh
-PRESIGNED_URL="${presignedUrl}"
-DEST_DIR="/tmp/workspace/workspace"
-TMP_TAR="/tmp/bootstrap.tar.gz"
-
-mkdir -p "$DEST_DIR"
-rm -rf "$DEST_DIR"/* "$DEST_DIR"/.[!.]* 2>/dev/null || true
-if [ -d "/workspace" ] && [ "$DEST_DIR" != "/workspace" ]; then
-    rm -rf /workspace/* /workspace/.[!.]* 2>/dev/null || true
-fi
-
-if command -v curl >/dev/null 2>&1; then
-    curl -sSL -o "$TMP_TAR" "$PRESIGNED_URL"
-elif command -v wget >/dev/null 2>&1; then
-    wget -q -O "$TMP_TAR" "$PRESIGNED_URL"
-elif command -v python3 >/dev/null 2>&1; then
-    python3 -c "import urllib.request; urllib.request.urlretrieve('$PRESIGNED_URL', '$TMP_TAR')"
-elif command -v python >/dev/null 2>&1; then
-    python -c "import urllib.request; urllib.request.urlretrieve('$PRESIGNED_URL', '$TMP_TAR')"
-fi
-
-if [ -f "$TMP_TAR" ]; then
-    tar -xzf "$TMP_TAR" -C "$DEST_DIR"
-    if [ -d "/workspace" ] && [ "$DEST_DIR" != "/workspace" ]; then
-        tar -xzf "$TMP_TAR" -C "/workspace" 2>/dev/null || true
-    fi
-    rm -f "$TMP_TAR"
-
-    if [ "${normalizedSubtype}" = "console" ]; then
-        for snip_dir in /opt/dotnet-snippet /opt/dotnet_snippet; do
-            mkdir -p "$snip_dir" 2>/dev/null || true
-            for csproj in "$DEST_DIR"/*.csproj "/workspace"/*.csproj; do
-                if [ -f "$csproj" ]; then
-                    cp "$csproj" "$snip_dir/" 2>/dev/null || true
-                fi
-            done
-            if [ -d "$DEST_DIR/obj" ]; then
-                cp -r "$DEST_DIR/obj" "$snip_dir/" 2>/dev/null || true
-            elif [ -d "/workspace/obj" ]; then
-                cp -r "/workspace/obj" "$snip_dir/" 2>/dev/null || true
-            fi
-            if ! find "$snip_dir" -maxdepth 1 -name "*.csproj" 2>/dev/null | grep -q .; then
-                (cd "$snip_dir" && dotnet new console --force >/dev/null 2>&1 || true)
-            fi
-            chown -R labuser:labuser "$snip_dir" 2>/dev/null || true
-        done
-    else
-        rm -f /opt/dotnet-snippet/Program.cs /opt/dotnet_snippet/Program.cs 2>/dev/null || true
-    fi
-
-    if [ -f "/app/lab_server.py" ]; then
-        chown -R $(stat -c '%U:%G' /app/lab_server.py) /tmp/workspace /workspace 2>/dev/null || true
-    else
-        chown -R labuser:labuser /tmp/workspace /workspace 2>/dev/null || true
-    fi
-    chmod -R u+rwX,g+rX,o-rwx /tmp/workspace /workspace 2>/dev/null || true
-    echo "SUCCESS"
-else
-    echo "ERROR: Failed to download archive"
-    exit 1
-fi
-`;
-
-    const payload = {
-      action: "run",
-      path: "/tmp/switch_workspace.sh",
-      language: "shell",
-      labType: "linux",
-      content: shellScript,
-    };
-    try {
-      const execResult = await executeViaSsm(session, payload);
-      console.log(`[WorkspaceBootstrap] Switch SSM result:`, execResult?.output || "No output");
-    } catch (ssmErr) {
-      console.warn(`[WorkspaceBootstrap] Switch SSM warning:`, ssmErr.message);
-    }
-  } else {
-    // Local workspace switch
-    const root = getLocalWorkspaceRoot();
-    clearDiskWorkspace();
-    const tempTarPath = path.join(root, `switch_${sessionId}.tar.gz`);
-    try {
-      await downloadFile(presignedUrl, tempTarPath);
-      await extractTar(tempTarPath, root);
-      if (fs.existsSync(tempTarPath)) {
-        fs.unlinkSync(tempTarPath);
-      }
-    } catch (localErr) {
-      console.warn(`[WorkspaceBootstrap] Local switch warning:`, localErr.message);
-    }
-  }
-
-  // 4. Load fresh files
-  const files = await listFiles(sessionId, session, true).catch(() => []);
-
-  return {
-    success: true,
-    subtype: normalizedSubtype,
-    dotnetSubtype: normalizedSubtype,
-    files,
-    message: `Switched to .NET ${normalizedSubtype === "mvc" ? "MVC Web App" : "Console App"} successfully.`
-  };
 };
 

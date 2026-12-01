@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { getCookie, setCookie, removeCookie } from '@/lib/cookies'
+import { clearClientLabState } from '@/lib/client-session-cleanup'
 
 const ACCESS_TOKEN = 'thisisjustarandomstring'
 const REFRESH_TOKEN = 'refresh_token'
@@ -108,7 +109,7 @@ export interface AuthState {
 }
 
 
-export const useAuthStore = create<AuthState>()((set) => {
+export const useAuthStore = create<AuthState>()((set, get) => {
   const initToken = readToken(ACCESS_TOKEN, ACCESS_TOKEN_STORAGE)
   const initRefreshToken = readToken(REFRESH_TOKEN, REFRESH_TOKEN_STORAGE)
   const initLmsToken = readToken(LMS_TOKEN, LMS_TOKEN_STORAGE)
@@ -126,7 +127,18 @@ export const useAuthStore = create<AuthState>()((set) => {
   return {
     auth: {
       user: initUser,
-      setUser: (user) =>
+      setUser: (user) => {
+        // A different account signs in on this tab: drop the previous one's lab editor state,
+        // cached queries and lab session before anything of the new account is shown.
+        const before = get().auth.user
+        if (
+          user &&
+          before &&
+          (String(before.userId) !== String(user.userId) ||
+            String(before.email || '').toLowerCase() !== String(user.email || '').toLowerCase())
+        ) {
+          clearClientLabState()
+        }
         set((state) => {
           if (user) {
             const prevUser = state.auth.user;
@@ -163,7 +175,8 @@ export const useAuthStore = create<AuthState>()((set) => {
             }
             return { ...state, auth: { ...state.auth, user: null } };
           }
-        }),
+        })
+      },
       updateUser: (updates) =>
         set((state) => {
           const user = state.auth.user ? { ...state.auth.user, ...updates } : null;
@@ -206,7 +219,9 @@ export const useAuthStore = create<AuthState>()((set) => {
           writeToken(LMS_TOKEN, LMS_TOKEN_STORAGE, lmsToken)
           return { ...state, auth: { ...state.auth, lmsToken } }
         }),
-      reset: () =>
+      reset: () => {
+        // Sign-out: the next person on this browser must not see this student's lab code.
+        clearClientLabState()
         set((state) => {
           writeToken(ACCESS_TOKEN, ACCESS_TOKEN_STORAGE, '')
           writeToken(REFRESH_TOKEN, REFRESH_TOKEN_STORAGE, '')
@@ -230,7 +245,8 @@ export const useAuthStore = create<AuthState>()((set) => {
             ...state,
             auth: { ...state.auth, user: null, accessToken: '', refreshToken: '', lmsToken: '' },
           }
-        }),
+        })
+      },
     },
   }
 })

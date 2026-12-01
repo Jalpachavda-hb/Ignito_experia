@@ -1,12 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Editor } from '@monaco-editor/react';
+import { Editor, loader } from '@monaco-editor/react';
+import { registerLogoutCleanup } from '@/lib/client-session-cleanup';
+import { suggestsSessionGone } from './sessionEnd';
+import { modelPathFor } from './editorModels';
+import { diagnosticsOf, formatRunDiagnostic, isBuildFailure, runOutcomeOf, runStatusLabel, type RunDiagnostic, type RunOutcome } from './consoleRun';
 import { useLocation } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { fetchFileContent, fetchFiles, runFile, saveFile, deleteFile, renamePath, startAndroidBuild, fetchAndroidBuildStatus, switchDotnetSubtype } from '../../services/ideService';
 import {
   File, Code2, Plus, Upload, Play, Save,
   Trash2, X, FileJson, FileText, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Download, ArrowLeft, Power, MonitorPlay, Database, Terminal as TerminalIcon,
-  Folder, FolderOpen, RotateCw, RotateCcw, Globe, Pencil, Copy, Check, CheckCircle2, XCircle, Coins, Clock, Sparkles, ExternalLink, MoreVertical, LineChart, Maximize2, Minimize2
+  Folder, FolderOpen, RotateCw, RotateCcw, Globe, Pencil, Copy, Check, CheckCircle2, XCircle, Coins, Clock, Sparkles, ExternalLink, MoreVertical, LineChart, Maximize2, Minimize2,
+  AlertTriangle, Loader2
 } from 'lucide-react';
 import { useLabStore } from '@/stores/labStore';
 import { useAuthStore } from '@/stores/auth-store';
@@ -14,7 +19,15 @@ import { useLabTokenStore } from '@/stores/labTokenStore';
 import { useLabSessionStore } from '@/stores/labSessionStore';
 import { resolveApiRelativeUrl } from '@/config/env';
 import { TestingWorkspace } from './TestingWorkspace';
+import {
+  FileSaveQueue, EditVersions, canApplyLoadedContent, mergeRefreshedFiles, canDiscardLocalState,
+  WorkspaceListTracker, deriveWorkspaceStatus, canModifyWorkspace, initializingPollDelay, INITIALIZING_GIVE_UP_MS,
+} from './workspaceSync';
 import { SeleniumExecutionDialog } from '@/components/SeleniumExecutionDialog';
+import { useMvcRuntime } from './useMvcRuntime';
+import { MvcOutputPanel } from './MvcOutputPanel';
+import { MvcFinalView } from './MvcFinalView';
+import { actionProgressLabel } from './mvcRuntime';
 
 export const PythonIcon = ({ className = "w-4 h-4 shrink-0" }: { className?: string }) => (
   <svg className={className} viewBox="0 0 110 110" fill="none">
@@ -28,6 +41,22 @@ export const CsvIcon = ({ className = "w-4 h-4 shrink-0" }: { className?: string
     #
   </div>
 );
+
+// Editor models are scoped to the lab session (modelPathFor) and disposed on sign-out, on a
+// session change and when the editor unmounts: no student's text can show up in another session.
+const disposeAllMonacoModels = () => {
+  try {
+    type MonacoModels = { editor?: { getModels?: () => Array<{ dispose: () => void }> } };
+    const monaco = (loader as unknown as { __getMonacoInstance?: () => MonacoModels | null }).__getMonacoInstance?.();
+    monaco?.editor?.getModels?.().forEach((m) => m.dispose());
+  } catch {
+    /* Monaco not loaded yet: nothing to dispose */
+  }
+};
+registerLogoutCleanup(disposeAllMonacoModels);
+
+// Output text: keep the program's line breaks, wrap long lines (no sideways scrolling).
+const OUTPUT_PRE_CLASS = 'font-mono text-xs sm:text-sm whitespace-pre-wrap wrap-anywhere leading-relaxed select-text m-0 font-normal';
 
 const getFileIcon = (fileName: string) => {
   const ext = fileName.split('.').pop()?.toLowerCase();
@@ -404,9 +433,23 @@ const ConsoleInteractivePreview = ({
   );
 };
 
-const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }: any) => {
+const CloudEditor = ({
+  session: propSession,
+  onStopLab,
+  onBack,
+  remainingTime,
+  // The backend ended this session (tokens exhausted, idle, ...): the editor becomes read-only.
+  sessionEnded = false,
+  // A lab request failed in a way that may mean the session is gone: ask the page to check now.
+  onSessionMaybeEnded,
+  // Result of the last save attempt made when the session ended (null = nothing was unsaved).
+  onEndSaveResult,
+}: any) => {
   const location = useLocation();
   const editorRef = useRef<any>(null);
+  // Monaco keeps one text model per file path (keepCurrentModel). A Console/MVC switch must drop
+  // them, or a path shared by both projects would show the previous project's text.
+  const monacoRef = useRef<any>(null);
   const mountedRef = useRef(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const loadRequestIdRef = useRef(0);
@@ -414,6 +457,21 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
   const filesRef = useRef<any[]>([]);
   const lastSavedContentRef = useRef<Map<string, string>>(new Map());
   const dirtyPathsRef = useRef<Set<string>>(new Set());
+  // Per-path edit counter (stale content responses) and per-path ordered save queue.
+  const editVersionsRef = useRef(new EditVersions());
+  const saveQueueRef = useRef<FileSaveQueue | null>(null);
+  const sessionIdRef = useRef('');
+  const runInFlightRef = useRef(false);
+  const filesLoadedRef = useRef(false);
+  // Workspace lifecycle (see workspaceSync.ts): order of list responses, and whether a list from
+  // a READY workspace has been applied. New File / Upload stay disabled until it has.
+  const listTrackerRef = useRef(new WorkspaceListTracker());
+  const [hasReadyList, setHasReadyList] = useState(false);
+  const [serverReady, setServerReady] = useState<boolean | null>(null);
+  const initializingSinceRef = useRef<number | null>(null);
+  const creatingFileRef = useRef(false);
+  const [fileActionBusy, setFileActionBusy] = useState<null | 'create' | 'upload'>(null);
+  const [runPhase, setRunPhase] = useState<'saving' | 'running' | null>(null);
   const [files, setFiles] = useState<any[]>([]);
   const [activeFileIndex, setActiveFileIndex] = useState(-1);
 
@@ -513,6 +571,9 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
     plotHtml: null,
     status: 'idle'
   });
+  // Outcome of the last console Run: compiler diagnostics (build failure) and exit code.
+  const [lastRun, setLastRun] = useState<{ outcome: RunOutcome; exitCode: number | null; diagnostics: RunDiagnostic[]; compiled: boolean } | null>(null);
+  const outputScrollRef = useRef<HTMLDivElement>(null);
   const [outputTab, setOutputTab] = useState<'output' | 'plot' | 'preview' | 'logs'>('output');
   const [consoleInputValue, setConsoleInputValue] = useState('');
   const [outputWidth, setOutputWidth] = useState<number>(() => {
@@ -603,6 +664,8 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      // Leaving the lab page: no editor text of this session stays in memory.
+      disposeAllMonacoModels();
     };
   }, []);
 
@@ -967,34 +1030,148 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
   const isRunning = runningAction !== null;
   const [webPreviewCode, setWebPreviewCode] = useState('');
   const [sessionId, setSessionId] = useState('');
-  const [currentSubtype, setCurrentSubtype] = useState<string>(() => {
-    const fromSession = (propSession?.dotnetSubtype || propSession?.subtype || activeSession?.dotnetSubtype || '').toLowerCase();
-    return fromSession === 'mvc' || fromSession === 'console' ? fromSession : 'console';
-  });
+  useEffect(() => {
+    sessionIdRef.current = sessionId;
+  }, [sessionId]);
+
+  const getSaveQueue = () => {
+    if (!saveQueueRef.current) {
+      saveQueueRef.current = new FileSaveQueue(async (path, content) => {
+        const sid = sessionIdRef.current;
+        if (!sid) throw new Error('No active lab session');
+        const meta = filesRef.current.find((f) => f.path === path);
+        await saveFile({ name: meta?.name || path.split('/').pop(), language: meta?.language, path, content }, sid);
+      }, lastSavedContentRef.current);
+    }
+    return saveQueueRef.current;
+  };
+
+  // Latest content of a file: the live Monaco model for the active file, otherwise the in-memory copy.
+  const currentContentOf = (path: string): string | undefined => {
+    const activePath = filesRef.current[activeFileIndexRef.current]?.path;
+    if (activePath === path && editorRef.current) {
+      try {
+        return editorRef.current.getValue();
+      } catch {
+        /* editor disposed */
+      }
+    }
+    const file = filesRef.current.find((f) => f.path === path);
+    return typeof file?.content === 'string' ? file.content : undefined;
+  };
+
+  // Ordered save of one file; it stays dirty unless the saved text is still what the editor shows.
+  const persistFile = async (path: string, content: string) => {
+    await getSaveQueue().save(path, content);
+    if (currentContentOf(path) === content) dirtyPathsRef.current.delete(path);
+  };
+
+  // Save every unsaved file (and the active editor buffer) and wait for the server to confirm.
+  const flushDirtyFiles = async () => {
+    const activePath = filesRef.current[activeFileIndexRef.current]?.path;
+    if (activePath) {
+      const live = currentContentOf(activePath);
+      if (typeof live === 'string' && lastSavedContentRef.current.get(activePath) !== live && loadedPaths.has(activePath)) {
+        dirtyPathsRef.current.add(activePath);
+      }
+    }
+    const pending = [...dirtyPathsRef.current].map(async (path) => {
+      const content = currentContentOf(path);
+      if (typeof content === 'string') await persistFile(path, content);
+    });
+    await Promise.all(pending);
+  };
+
+  // The backend ended the session: try once to save unsaved edits (bounded), then the editor is
+  // read-only. When the lab is already gone the save fails; the text stays visible to copy.
+  const endSaveDoneRef = useRef(false);
+  useEffect(() => {
+    if (!sessionEnded || endSaveDoneRef.current) return;
+    endSaveDoneRef.current = true;
+    const activePath = filesRef.current[activeFileIndexRef.current]?.path;
+    const live = activePath ? currentContentOf(activePath) : undefined;
+    const activeChanged = Boolean(activePath && typeof live === 'string' && lastSavedContentRef.current.get(activePath) !== live && loadedPaths.has(activePath));
+    if (dirtyPathsRef.current.size === 0 && !activeChanged) {
+      onEndSaveResult?.(null);
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('save timed out')), 8000);
+    });
+    Promise.race([flushDirtyFiles(), timeout])
+      .then(() => onEndSaveResult?.('Your latest changes were saved.'))
+      .catch(() =>
+        onEndSaveResult?.('Your latest changes could not be saved because the lab has already stopped. Copy them from the editor if you need them.'),
+      )
+      .finally(() => clearTimeout(timer));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionEnded]);
+
+  // The lab configuration (session subtype) decides Console vs MVC. The store's activeSession is
+  // updated by a Console/MVC switch, so it wins over the (possibly older) prop.
+  const configuredSubtype = (activeSession?.dotnetSubtype || propSession?.dotnetSubtype || propSession?.subtype || '').toLowerCase();
+  const hasConfiguredSubtype = configuredSubtype === 'mvc' || configuredSubtype === 'console';
+  const [currentSubtype, setCurrentSubtype] = useState<string>(() => (hasConfiguredSubtype ? configuredSubtype : 'console'));
   const [isSwitchingSubtype, setIsSwitchingSubtype] = useState(false);
   const [showSwitchConfirmModal, setShowSwitchConfirmModal] = useState(false);
   const [pendingSubtype, setPendingSubtype] = useState<'console' | 'mvc' | null>(null);
 
   useEffect(() => {
-    const sub = (propSession?.dotnetSubtype || propSession?.subtype || activeSession?.dotnetSubtype || '').toLowerCase();
-    if (sub === 'mvc' || sub === 'console') {
-      setCurrentSubtype(sub);
-    }
-  }, [propSession?.dotnetSubtype, propSession?.subtype, activeSession?.dotnetSubtype]);
+    if (hasConfiguredSubtype) setCurrentSubtype(configuredSubtype);
+  }, [configuredSubtype, hasConfiguredSubtype]);
 
-  // Auto-detect .NET project subtype from workspace files to guarantee 100% accurate status
+  // Legacy sessions without a configured subtype only: guess from the workspace files.
   useEffect(() => {
-    if (!isDotnet || files.length === 0) return;
+    if (!isDotnet || files.length === 0 || hasConfiguredSubtype) return;
     const isMvc = isMvcWorkspace(files);
     const expected = isMvc ? 'mvc' : 'console';
     if (currentSubtype !== expected) {
       console.log(`[Editor] Auto-detected .NET subtype from workspace files: ${expected} (was: ${currentSubtype})`);
       setCurrentSubtype(expected);
     }
-  }, [files, isDotnet, currentSubtype]);
+  }, [files, isDotnet, currentSubtype, hasConfiguredSubtype]);
+
+  // ASP.NET Core MVC: Build / Run workflow (separate from the console Run); Run shows the website.
+  const isMvcLab = isDotnet && currentSubtype === 'mvc';
+  const mvc = useMvcRuntime({ sessionId, enabled: isMvcLab, saveAll: flushDirtyFiles });
+
+  // Errors tab: open the file of a compiler diagnostic and put the cursor on its line.
+  const openDiagnostic = async (relPath: string, line: number | null, column: number | null) => {
+    const wanted = relPath.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+    const idx = filesRef.current.findIndex((f) => {
+      const p = String(f.path || '').replace(/^\/workspace\//, '').toLowerCase();
+      return p === wanted || p.endsWith(`/${wanted}`);
+    });
+    if (idx < 0) {
+      toast.info(`${relPath} is not shown in the file tree.`);
+      return;
+    }
+    const target = filesRef.current[idx];
+    if (!openFilePaths.includes(target.path)) {
+      if (openFilePaths.length >= 8) {
+        toast.error('Maximum of 8 files can be open in the tabs at the same time. Please close some tabs first.');
+        return;
+      }
+      setOpenFilePaths((prev) => [...prev, target.path]);
+    }
+    await selectFile(idx);
+    if (line) {
+      // The editor model switches after the content is in place.
+      setTimeout(() => {
+        try {
+          editorRef.current?.revealLineInCenter(line);
+          editorRef.current?.setPosition({ lineNumber: line, column: column || 1 });
+          editorRef.current?.focus();
+        } catch {
+          /* editor not mounted */
+        }
+      }, 150);
+    }
+  };
 
   const handleRequestSubtypeSwitch = (target: 'console' | 'mvc') => {
-    if (isSwitchingSubtype || isRunning) return;
+    if (isSwitchingSubtype || isRunning || mvc.busy || sessionEnded) return;
     if (currentSubtype === target) return;
     setPendingSubtype(target);
     setShowSwitchConfirmModal(true);
@@ -1008,6 +1185,15 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
     const loadingToast = toast.loading(`Switching to .NET ${target === 'mvc' ? 'MVC Web App' : 'Console App'}...`);
 
     try {
+      // Unsaved edits belong to the project being left: save them there first, so nothing is
+      // lost and nothing can be written into the other project after the switch.
+      try {
+        await flushDirtyFiles();
+      } catch (saveErr: any) {
+        toast.dismiss(loadingToast);
+        toast.error(`Your changes could not be saved, so the project was not switched: ${saveErr?.message || 'save failed'}`);
+        return;
+      }
       const res = await switchDotnetSubtype(sessionId, target);
       if (res && (res.success || res.files)) {
         setCurrentSubtype(target);
@@ -1017,12 +1203,22 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
           });
         }
         resetEditorState();
+        mvc.setMode('code');
+        // Drop every cached editor model of the previous project (see monacoRef).
+        try {
+          monacoRef.current?.editor?.getModels?.().forEach((m: any) => m.dispose());
+        } catch (_) {}
         if (res.files && Array.isArray(res.files) && res.files.length > 0) {
+          // The backend listed the new project after the container confirmed the switch.
           setFiles(res.files);
           filesRef.current = res.files;
-          const preferredFileIdx = res.files.findIndex((f: any) =>
-            /program\.cs|homecontroller\.cs|index\.cshtml/i.test(f.name)
-          );
+          filesLoadedRef.current = true;
+          setServerReady(true);
+          setHasReadyList(true);
+          // Open the new project's own Program.cs (MVC: MyWebApp/Program.cs, Console: Program.cs).
+          const byName = (re: RegExp) => res.files.findIndex((f: any) => re.test(String(f.name || '')));
+          let preferredFileIdx = byName(/^program\.cs$/i);
+          if (preferredFileIdx < 0) preferredFileIdx = byName(/^(homecontroller\.cs|index\.cshtml)$/i);
           const targetIdx = preferredFileIdx >= 0 ? preferredFileIdx : 0;
           const targetFile = res.files[targetIdx];
           if (targetFile) {
@@ -1155,6 +1351,12 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
   const [openFilePaths, setOpenFilePaths] = useState<string[]>([]);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [consoleSession, setConsoleSession] = useState<ConsoleSessionState | null>(null);
+
+  // Keep the newest output (or the compiler errors) in view.
+  useEffect(() => {
+    const el = outputScrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [terminalOutput, consoleSession?.output, consoleSession?.error, lastRun]);
   const [isAndroidBuilding, setIsAndroidBuilding] = useState(false);
   const [androidBuildLogs, setAndroidBuildLogs] = useState<string>('No build logs yet. Click BUILD to start compiling your Android application.');
   const [androidApkUrl, setAndroidApkUrl] = useState<string | null>(null);
@@ -1176,6 +1378,7 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
   // A failed file-list request is shown as an error (with retry), never as an empty workspace.
   const [filesLoadError, setFilesLoadError] = useState<string | null>(null);
   const filesRetryRef = useRef<{ attempts: number; timer: ReturnType<typeof setTimeout> | null }>({ attempts: 0, timer: null });
+  const notReadyChecksRef = useRef(0);
 
   const prevSessionIdRef = useRef<string>('');
 
@@ -1188,107 +1391,172 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
     setLoadedPaths(new Set());
     lastSavedContentRef.current.clear();
     dirtyPathsRef.current.clear();
+    editVersionsRef.current.clear();
+    saveQueueRef.current = null;
+    filesLoadedRef.current = false;
+    // New workspace generation: list responses requested before this point are discarded.
+    listTrackerRef.current.reset();
+    if (filesRetryRef.current.timer) clearTimeout(filesRetryRef.current.timer);
+    filesRetryRef.current = { attempts: 0, timer: null };
+    notReadyChecksRef.current = 0;
+    initializingSinceRef.current = null;
+    setHasReadyList(false);
+    setServerReady(null);
+    setFilesLoadError(null);
     setConsoleSession(null);
     setWebPreviewCode('');
     setRunningAction(null);
+    setRunPhase(null);
     setDotnetBuildReady(false);
   };
 
-  const refreshFiles = async (showLoading = false, forceFresh = false) => {
+  // Paths whose local copy must survive a list refresh: unsaved edits and saves still in flight.
+  const localOnlyKeepPaths = () => {
+    const keep = new Set<string>(dirtyPathsRef.current);
+    const queue = saveQueueRef.current;
+    if (queue) filesRef.current.forEach((f) => { if (queue.hasPending(f.path)) keep.add(f.path); });
+    return keep;
+  };
+
+  // Loads the workspace tree. Responses are ordered (WorkspaceListTracker): a response requested
+  // before a session change / project switch, or older than one already applied, is ignored, and
+  // files created or uploaded after the request started are kept even when it does not list them.
+  // opts.unshared: never join a list request that started before a local write.
+  const refreshFiles = async (showLoading = false, requestedFresh = false, relist = false, opts: { unshared?: boolean } = {}) => {
     if (!sessionId) return;
     if (showLoading) setIsLoading(true);
     else setIsRefreshingFiles(true);
+    const tracker = listTrackerRef.current;
+    const ticket = tracker.begin();
     try {
-      const response = await fetchFiles(sessionId, true);
+      const response = await fetchFiles(sessionId, true, { refresh: relist, shared: !opts.unshared });
+      if (!tracker.canApply(ticket)) return filesRef.current;
       if (response.success) {
+        tracker.markApplied(ticket);
         setFilesLoadError(null);
         filesRetryRef.current.attempts = 0;
+        const incoming: any[] = Array.isArray(response.files) ? response.files : [];
+        const workspaceReady = response.ready !== false;
+        const bootstrapFailed = String(response.bootstrapState || '').toUpperCase() === 'FAILED';
+        setServerReady(workspaceReady);
+        if (workspaceReady) {
+          filesLoadedRef.current = true;
+          setHasReadyList(true);
+          initializingSinceRef.current = null;
+        }
         const activePath =
           activeFileIndexRef.current >= 0 && filesRef.current[activeFileIndexRef.current]
             ? filesRef.current[activeFileIndexRef.current].path
             : null;
 
+        // Local files this response cannot know about: unsaved edits, saves in flight, and files
+        // created / uploaded after the request was sent.
+        const keep = localOnlyKeepPaths();
+        tracker.changedSince(ticket).forEach((p) => keep.add(p));
+
+        // Discarding in-memory state is only allowed when nothing local could be lost. A delayed
+        // or retried initial load must never wipe code the student typed in the meantime.
+        const forceFresh =
+          requestedFresh &&
+          keep.size === 0 &&
+          canDiscardLocalState(dirtyPathsRef.current.size, Boolean(saveQueueRef.current?.hasPending()));
+
+        let applied: any[];
         if (forceFresh) {
-          // Fresh session / explicit reload: completely discard previous in-memory caches
-          setFiles(response.files);
-          filesRef.current = response.files;
+          applied = incoming;
+          setFiles(incoming);
+          filesRef.current = incoming;
           setLoadedPaths(new Set());
           lastSavedContentRef.current.clear();
           dirtyPathsRef.current.clear();
         } else {
-          // Normal background polling: merge against latest in-memory files so active typing is preserved
-          setFiles((prev) => {
-            const mergedFiles = response.files.map((newFile: any) => {
-              const existing = prev.find((f) => f.path === newFile.path);
-              if (existing && existing.content !== undefined) {
-                return { ...newFile, content: existing.content, language: existing.language || newFile.language };
-              }
-              return newFile;
-            });
-            // CRUCIAL: Preserve any newly created files in prev that may still be syncing to backend
-            prev.forEach((prevFile) => {
-              if (!mergedFiles.some((m: any) => m.path === prevFile.path)) {
-                mergedFiles.push(prevFile);
-              }
-            });
-            return mergedFiles;
-          });
+          // Merge against the latest in-memory files so typing and unsaved new files are preserved
+          applied = mergeRefreshedFiles(filesRef.current, incoming, keep);
+          filesRef.current = applied;
+          setFiles(applied);
         }
 
         setOpenFilePaths((prev) => {
-          const validPaths = new Set(response.files.map((f: any) => f.path));
-          filesRef.current.forEach((f) => validPaths.add(f.path));
+          const validPaths = new Set(applied.map((f: any) => f.path));
           return forceFresh
-            ? (response.files.length > 0 ? [response.files[0].path] : [])
+            ? (applied.length > 0 ? [applied[0].path] : [])
             : prev.filter((p) => p === 'chrome-preview' || validPaths.has(p));
         });
 
         setLoadedPaths((prev) => {
           if (forceFresh) return new Set();
           const next = new Set(prev);
-          const newPaths = new Set(response.files.map((f: any) => f.path));
+          const validPaths = new Set(applied.map((f: any) => f.path));
           prev.forEach((p) => {
-            if (!newPaths.has(p)) next.delete(p);
+            if (!validPaths.has(p)) next.delete(p);
           });
           return next;
         });
 
-        if (activePath && !forceFresh) {
-          const newIdx = response.files.findIndex((f: any) => f.path === activePath);
-          if (newIdx >= 0) setActiveFileIndex(newIdx);
-        } else if (response.files.length > 0) {
+        const retry = filesRetryRef.current;
+        if (bootstrapFailed) {
+          // The bootstrap gave up: say so (with Retry) instead of waiting forever.
+          setFilesLoadError('The lab workspace could not be initialized. Restart the lab, or retry.');
+        } else if (!workspaceReady) {
+          // Still initializing (starter files may be listed already): keep checking until READY.
+          // Bounded by time, not by a small number of checks: a slow bootstrap used to leave an
+          // empty tree after 60 s until the page was reloaded.
+          if (initializingSinceRef.current === null) initializingSinceRef.current = Date.now();
+          if (Date.now() - initializingSinceRef.current < INITIALIZING_GIVE_UP_MS) {
+            notReadyChecksRef.current += 1;
+            if (retry.timer) clearTimeout(retry.timer);
+            retry.timer = setTimeout(() => {
+              retry.timer = null;
+              refreshFilesRef.current?.(false, false);
+            }, initializingPollDelay(notReadyChecksRef.current));
+          } else {
+            setFilesLoadError('The lab workspace is taking longer than expected to initialize.');
+          }
+        } else {
+          notReadyChecksRef.current = 0;
+        }
+
+        const activeIdx = activePath ? applied.findIndex((f: any) => f.path === activePath) : -1;
+        if (activeIdx >= 0 && !forceFresh) {
+          setActiveFileIndex(activeIdx);
+        } else if (applied.length > 0 && (forceFresh || activeFileIndexRef.current < 0)) {
           // Auto-select starter file or first file so the editor and run button are immediately ready
-          const preferredFileIdx = response.files.findIndex((f: any) =>
+          const preferredFileIdx = applied.findIndex((f: any) =>
             /program\.cs|main\.(py|java|cs|js)|index\.html|app\.(py|js)|script\.(py|sh)/i.test(f.name)
           );
           const targetIdx = preferredFileIdx >= 0 ? preferredFileIdx : 0;
-          const targetFile = response.files[targetIdx];
+          const targetFile = applied[targetIdx];
           if (targetFile) {
-            setOpenFilePaths([targetFile.path]);
-            selectFile(targetIdx, response.files);
+            setOpenFilePaths((prev) => (prev.includes(targetFile.path) ? prev : [...prev, targetFile.path]));
+            selectFile(targetIdx, applied);
           }
         }
 
-        if (isDotnet && response.files && response.files.length > 0) {
-          const isMvc = isMvcWorkspace(response.files);
+        if (isDotnet && !hasConfiguredSubtype && applied.length > 0) {
+          const isMvc = isMvcWorkspace(applied);
           setCurrentSubtype(isMvc ? 'mvc' : 'console');
         }
 
-        return response.files;
+        return applied;
       }
     } catch (caught) {
+      if (!tracker.canApply(ticket)) return filesRef.current;
       const err = caught as { message?: string; retryable?: boolean; status?: number };
       console.error('Refresh files error:', err);
-      setFilesLoadError(err?.message || 'Could not load files.');
-      // Workspace still starting or briefly unreachable: retry with backoff (keeps current files).
+      // Workspace still starting or briefly unreachable: retry with backoff. The retry is never
+      // destructive (it used to re-run the initial "forceFresh" load and wipe typed code).
+      // While a retry is scheduled the status stays "loading"; the error (with Retry) is shown
+      // only when no retry is left. A failure is never shown as an empty workspace.
       const retry = filesRetryRef.current;
       if ((err?.retryable || err?.status === 503 || err?.status === 504) && retry.attempts < 10) {
         retry.attempts += 1;
         if (retry.timer) clearTimeout(retry.timer);
         retry.timer = setTimeout(() => {
           retry.timer = null;
-          refreshFilesRef.current?.(false, forceFresh);
+          refreshFilesRef.current?.(false, false, relist);
         }, Math.min(2000 * retry.attempts, 10000));
+      } else {
+        setFilesLoadError(err?.message || 'Could not load files.');
       }
     } finally {
       setIsLoading(false);
@@ -1313,8 +1581,10 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
 
     if (finalSessionId) {
       if (prevSessionIdRef.current && prevSessionIdRef.current !== finalSessionId) {
-        // Session changed: reset all in-memory editor and console cache
+        // Session changed: reset all in-memory editor and console cache, and the editor models
+        // of the previous session.
         resetEditorState();
+        disposeAllMonacoModels();
       }
       prevSessionIdRef.current = finalSessionId;
       setSessionId(finalSessionId);
@@ -1345,9 +1615,21 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
     if (!sessionId || !targetPath || pendingFetchRef.current.has(targetPath)) return;
     pendingFetchRef.current.add(targetPath);
     setContentLoadingPath(targetPath);
+    const versionAtRequest = editVersionsRef.current.get(targetPath);
     try {
       const res = await fetchFileContent(targetPath, sessionId, true);
       if (res && res.success) {
+        // A late response must not replace code typed (or being saved) after the request started.
+        const applicable = canApplyLoadedContent({
+          versionAtRequest,
+          versionNow: editVersionsRef.current.get(targetPath),
+          isDirty: dirtyPathsRef.current.has(targetPath),
+          hasPendingSave: Boolean(saveQueueRef.current?.hasPending(targetPath)),
+        });
+        if (!applicable) {
+          markPathLoaded(targetPath);
+          return;
+        }
         setFiles((prev) =>
           prev.map((f) =>
             f.path === targetPath ? { ...f, content: res.content } : f
@@ -1365,6 +1647,8 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
   };
 
   const selectFile = async (newIdx: number, newFilesList?: any[]) => {
+    // Picking a file always shows the code editor (leaves the MVC Final View).
+    if (isMvcLab) mvc.setMode('code');
     if (newIdx === activeFileIndexRef.current && !isPreviewTabActive) return;
 
     const currentFiles = newFilesList || filesRef.current;
@@ -1376,14 +1660,9 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
       const hasBody = typeof prevFile.content === 'string';
       const isDirty = dirtyPathsRef.current.has(prevFile.path);
       if (hasBody && isDirty) {
-        saveFile(prevFile, sessionId)
-          .then(() => {
-            lastSavedContentRef.current.set(prevFile.path, prevFile.content ?? '');
-            dirtyPathsRef.current.delete(prevFile.path);
-          })
-          .catch((err) => {
-            console.error('Failed to save file before switching:', err);
-          });
+        persistFile(prevFile.path, prevFile.content).catch((err) => {
+          console.error('Failed to save file before switching:', err);
+        });
       }
     }
 
@@ -1608,10 +1887,24 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
   const handleSync = async () => {
     if (!sessionId) return;
     setIsLoading(true);
+    const tracker = listTrackerRef.current;
+    const ticket = tracker.begin();
     try {
-      const response = await fetchFiles(sessionId, true);
+      // Refresh button / after rename or delete: re-list the container so outside changes appear.
+      const response = await fetchFiles(sessionId, true, { refresh: true, shared: false });
+      if (!tracker.canApply(ticket)) return;
       if (response.success) {
-        const newFilesList = response.files || [];
+        tracker.markApplied(ticket);
+        if (response.ready !== false) {
+          setHasReadyList(true);
+          setServerReady(true);
+          setFilesLoadError(null);
+          filesLoadedRef.current = true;
+        }
+        const incoming = response.files || [];
+        const keep = localOnlyKeepPaths();
+        tracker.changedSince(ticket).forEach((p) => keep.add(p));
+        const newFilesList = mergeRefreshedFiles(filesRef.current, incoming, keep);
         const activePathBefore =
           activeFileIndexRef.current >= 0
             ? filesRef.current[activeFileIndexRef.current]?.path
@@ -1629,17 +1922,7 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
           }
         }
 
-        const mergedFiles = newFilesList.map((newFile: any) => {
-          const existing = filesRef.current.find((f) => f.path === newFile.path);
-          if (existing && existing.content !== undefined) {
-            return {
-              ...newFile,
-              content: existing.content,
-              language: existing.language || newFile.language,
-            };
-          }
-          return newFile;
-        });
+        const mergedFiles = newFilesList;
 
         filesRef.current = mergedFiles;
         setFiles(mergedFiles);
@@ -1677,17 +1960,9 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
       setIsSaving(true);
     }
     try {
-      const payload = {
-        ...file,
-        content: currentCode,
-      };
-      await saveFile(payload, sessionId);
-      lastSavedContentRef.current.set(file.path, currentCode);
-      dirtyPathsRef.current.delete(file.path);
-
-      try {
-        localStorage.setItem(`vlab_backup_${labId}_${file.path}`, currentCode);
-      } catch (_) {}
+      await persistFile(file.path, currentCode);
+      // (Code is no longer copied into localStorage: it was never read back, and it left one
+      // student's code in the browser for the next person who signs in.)
 
       if (showFeedback) {
         setSaveSuccess(true);
@@ -1695,6 +1970,7 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
       }
     } catch (err: any) {
       console.error('Save error:', err);
+      if (suggestsSessionGone(err)) onSessionMaybeEnded?.();
       if (showFeedback) {
         toast.error(err.message || 'Unable to access container workspace. Please refresh or restart the session.');
       }
@@ -1725,6 +2001,7 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
   ) => {
     const stdin = stdinLines.length > 0 ? `${stdinLines.join('\n')}\n` : '';
     setConsoleSession((prev) => (prev ? { ...prev, isRunning: true, error: null } : prev));
+    setLastRun(null);
 
     try {
       const resolvedLabType = isDotnet
@@ -1775,15 +2052,20 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
       // Identify missing/waiting stdin errors (EOFError, NoSuchElementException, etc.)
       const isMissingInputPattern = /NoSuchElementException|EOFError|End of stream|EndOfStreamException|No line found/i.test(rawError || rawOutput);
 
-      // Distinguish true compile/syntax errors from missing standard input errors
-      const isCompileError = !isMissingInputPattern && /(?:\berror\s*:|syntax error|SyntaxError|IndentationError|TabError|cannot find symbol|class, interface, or enum expected|package .* does not exist)/i.test(rawError || rawOutput);
+      // Distinguish true compile/syntax errors from missing standard input errors. A .NET build
+      // failure (reported by the backend, or "error CS1002:"-style text) is never "waiting for
+      // input": the program did not even start.
+      const buildFailed = isBuildFailure(response);
+      const isCompileError = buildFailed || (!isMissingInputPattern && /(?:\berror\s*:|\berror\s+[A-Z]+\d+\s*:|syntax error|SyntaxError|IndentationError|TabError|cannot find symbol|class, interface, or enum expected|package .* does not exist)/i.test(rawError || rawOutput));
+      setLastRun({ outcome: runOutcomeOf(response), exitCode: response?.exitCode ?? null, diagnostics: diagnosticsOf(response), compiled: isDotnet });
 
       const isMissingInputError = !runSuccess && !isCompileError && (
         isMissingInputPattern ||
         (isInitialProbe && needsConsoleInput(code))
       );
 
-      let cleanConsoleOutput = output;
+      // Build failure: the compiler errors are shown once (as the error), never as program output.
+      let cleanConsoleOutput = buildFailed ? '' : output;
 
       // If output was empty, check if prompt was emitted to stderr before EOF traceback
       if (!cleanConsoleOutput && rawError && isMissingInputError) {
@@ -1841,6 +2123,8 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
         setOutputTab('plot');
       }
     } catch (err: any) {
+      if (suggestsSessionGone(err)) onSessionMaybeEnded?.();
+      setLastRun({ outcome: 'error', exitCode: null, diagnostics: [], compiled: isDotnet });
       const cmdName = isDotnet
         ? 'dotnet run'
         : isAndroid
@@ -1882,7 +2166,33 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
     setIsSeleniumDialogOpen(true);
   });
 
+  // One click = save every unsaved file (server-confirmed) -> run. A second click while this is in
+  // progress is ignored; the button is re-enabled after success or failure.
   const executeCode = async (dotnetAction?: 'build' | 'run') => {
+    if (!sessionId || runInFlightRef.current || sessionEnded) return;
+    runInFlightRef.current = true;
+    setRunningAction(dotnetAction || 'run');
+    setRunPhase('saving');
+    try {
+      try {
+        await flushDirtyFiles();
+      } catch (err: any) {
+        const message = `Your changes could not be saved, so the program was not run: ${err?.message || 'save failed'}`;
+        setOutputTab('output');
+        setTerminalOutput({ command: '', output: '', error: message, status: 'error' });
+        toast.error(message);
+        return;
+      }
+      setRunPhase('running');
+      await executeCodeAfterSave(dotnetAction);
+    } finally {
+      runInFlightRef.current = false;
+      setRunningAction(null);
+      setRunPhase(null);
+    }
+  };
+
+  const executeCodeAfterSave = async (dotnetAction?: 'build' | 'run') => {
     if (!sessionId) return;
 
     // Resolve target file: if on preview tab or activeFile is missing, find the target code file
@@ -1903,18 +2213,7 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
     if (!currentCode) {
       currentCode = targetFile?.content || (targetFile?.path ? lastSavedContentRef.current.get(targetFile.path) : '') || '';
     }
-
-    // Save dirty code to backend immediately so the file is synced on disk and in database
-    if (targetFile?.path && (dirtyPathsRef.current.has(targetFile.path) || !targetFile.content)) {
-      try {
-        await saveFile({ ...targetFile, content: currentCode }, sessionId);
-        lastSavedContentRef.current.set(targetFile.path, currentCode);
-        dirtyPathsRef.current.delete(targetFile.path);
-        setFiles(prev => prev.map(f => f.path === targetFile!.path ? { ...f, content: currentCode } : f));
-      } catch (err) {
-        console.warn('Failed to pre-save file before run:', err);
-      }
-    }
+    // (Unsaved files were already saved and confirmed by executeCode before this point.)
 
     if (effectiveIsSelenium) {
       setRunningAction('run');
@@ -1997,11 +2296,6 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
     }
 
     const code = editorRef.current ? editorRef.current.getValue() : (activeFile?.content || '');
-    if (activeFile?.path && dirtyPathsRef.current.has(activeFile.path)) {
-      saveFile({ ...activeFile, content: code }, sessionId).catch(() => {});
-      lastSavedContentRef.current.set(activeFile.path, code);
-      dirtyPathsRef.current.delete(activeFile.path);
-    }
 
     const isConsoleInteractive =
       !isDotnetBuildMode && !dotnetAction && currentSubtype !== 'mvc' && !isMvcWorkspace(files) && needsConsoleInput(code);
@@ -2044,6 +2338,7 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
       error: null,
       status: 'running',
     });
+    setLastRun(null);
     setOutputTab('output');
 
     try {
@@ -2103,6 +2398,24 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
 
         const cleanOutput = extractConsoleOutput(textOnly);
         const finalOutput = cleanDotnetOutput(cleanOutput !== undefined && cleanOutput !== '' ? cleanOutput : textOnly);
+        // .NET: a compile error means the program never ran. The output panel shows the parsed
+        // compiler diagnostics (clickable), not the raw MSBuild text twice.
+        const buildFailed = isBuildFailure(response);
+        const diagnostics = diagnosticsOf(response);
+        setLastRun({ outcome: runOutcomeOf(response), exitCode: response.exitCode ?? null, diagnostics, compiled: isDotnet });
+        if (buildFailed) {
+          const errorDiags = diagnostics.filter((d) => d.severity === 'error');
+          setTerminalOutput({
+            command: commandText,
+            output: '',
+            plotHtml: null,
+            // Without parsed diagnostics (older backend) the cleaned compiler text is shown.
+            error: errorDiags.length ? null : (rawError || finalOutput || 'Build failed. The program was not run.'),
+            status: 'error',
+          });
+          setWebPreviewCode(renderExecutionPreview(false, '', errorDiags.map(formatRunDiagnostic).join('\n') || rawError, 'build'));
+          return;
+        }
         const isMissingInput = !runSuccess && /NoSuchElementException|EOFError|End of stream|EndOfStreamException|No line found/i.test(rawError || rawOutput);
         if (isMissingInput) {
           const promptCandidate = (cleanOutput || rawOutput || rawError)
@@ -2163,9 +2476,11 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
         `);
       }
 
-      // Background file sync non-blockingly so terminal output is displayed immediately
-      refreshFiles(false).catch((err) => console.warn('Background file refresh error:', err));
+      // Background re-list (non-blocking) so files the program created appear; output shows immediately
+      refreshFiles(false, false, true).catch((err) => console.warn('Background file refresh error:', err));
     } catch (err: any) {
+      if (suggestsSessionGone(err)) onSessionMaybeEnded?.();
+      setLastRun({ outcome: 'error', exitCode: null, diagnostics: [], compiled: isDotnet });
       setTerminalOutput({
         command: commandText,
         output: '',
@@ -2186,11 +2501,16 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
   };
 
   const handleRun = async () => {
+    if (runInFlightRef.current) return;
     let currentActive = activeFile;
     if (!currentActive) {
       if (files.length > 0) {
         await selectFile(0);
         currentActive = files[0];
+      } else if (!filesLoadedRef.current) {
+        // The file list has not arrived yet: do not ask the student to create files that exist.
+        toast.info('Workspace files are still loading. Run will be available in a moment.');
+        return;
       } else {
         toast.info('No files in workspace. Creating a new file...');
         await handleAddFile();
@@ -2219,8 +2539,6 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
       executeCode();
     }
   };
-  const handleBuild = () => executeCode('build');
-  const handleDotnetRun = () => executeCode('run');
 
   const handleToggleBrowserPreview = () => {
     if (isPreviewTabActive) {
@@ -2372,7 +2690,33 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
     return '/workspace';
   };
 
+  // Workspace lifecycle shown in the file panel; New File / Upload need 'ready' or 'empty'.
+  const workspaceStatus = deriveWorkspaceStatus({
+    hasReadyList,
+    serverReady,
+    error: filesLoadError,
+    switching: isSwitchingSubtype,
+    fileCount: files.length,
+  });
+  const workspaceWritable = canModifyWorkspace(workspaceStatus) && !sessionEnded;
+  const fileActionsDisabled = !workspaceWritable || fileActionBusy !== null;
+
+  const retryWorkspaceLoad = () => {
+    // Non-destructive: merges with what is shown, never re-creates or overwrites files.
+    if (filesRetryRef.current.timer) clearTimeout(filesRetryRef.current.timer);
+    filesRetryRef.current = { attempts: 0, timer: null };
+    initializingSinceRef.current = null;
+    notReadyChecksRef.current = 0;
+    setFilesLoadError(null);
+    refreshFiles(false, false, false, { unshared: true });
+  };
+
   const handleAddFile = async (targetFolderPath?: string) => {
+    if (!workspaceWritable) {
+      toast.info(sessionEnded ? 'The lab session has ended.' : 'Workspace files are still loading. You can create files once they are ready.');
+      return;
+    }
+    if (creatingFileRef.current) return;
     if (openFilePaths.length >= 8) {
       toast.error('Maximum of 8 files can be open in the tabs at the same time. Please close some tabs first.');
       return;
@@ -2433,19 +2777,24 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
           : '',
     };
     if (sessionId) {
-      const existingIdx = files.findIndex(f => f.path === newFile.path);
-      const targetIdx = existingIdx !== -1 ? existingIdx : files.length;
+      const currentFiles = filesRef.current;
+      const existingIdx = currentFiles.findIndex(f => f.path === newFile.path);
+      if (existingIdx !== -1) {
+        // Never replace an existing file (and its saved code) with an empty one: open it instead.
+        toast.info(`${fileName} already exists in ${folderLabel}. Opened it instead.`);
+        setOpenFilePaths(prev => (prev.includes(newFile.path) ? prev : [...prev, newFile.path]));
+        selectFile(existingIdx, currentFiles).catch(() => { });
+        return;
+      }
+      // One creation at a time: repeated clicks / Enter cannot create or save the file twice.
+      creatingFileRef.current = true;
+      setFileActionBusy('create');
+      const targetIdx = currentFiles.length;
+      const updatedList = [...currentFiles, newFile];
+      listTrackerRef.current.noteLocalChange(newFile.path);
 
-      setFiles(prev => {
-        const next = [...prev];
-        if (existingIdx !== -1) {
-          next[existingIdx] = newFile;
-        } else {
-          next.push(newFile);
-        }
-        filesRef.current = next;
-        return next;
-      });
+      filesRef.current = updatedList;
+      setFiles(updatedList);
       setOpenFilePaths(prev => {
         if (!prev.includes(newFile.path)) return [...prev, newFile.path];
         return prev;
@@ -2455,33 +2804,43 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
         next.add(newFile.path);
         return next;
       });
-      lastSavedContentRef.current.set(newFile.path, newFile.content);
       dirtyPathsRef.current.delete(newFile.path);
       setActiveFileIndex(targetIdx);
-      try {
-        await saveFile(newFile, sessionId);
-        toast.success(`Created ${fileName} in ${folderLabel}`);
-        await refreshFiles(false);
-      } catch (err) {
-        console.error('Failed to save newly added file on backend:', err);
-        toast.error('Failed to create file');
-      }
-      const updatedList = existingIdx !== -1
-        ? files.map((f, i) => i === existingIdx ? newFile : f)
-        : [...files, newFile];
       selectFile(targetIdx, updatedList).catch(() => { });
+      try {
+        // Through the ordered queue: typing right after creation cannot be overwritten by the
+        // (slower) creation request finishing last.
+        await persistFile(newFile.path, newFile.content);
+        toast.success(`Created ${fileName} in ${folderLabel}`);
+        // A fresh listing (never one that started before the save) so the tree is up to date.
+        await refreshFiles(false, false, false, { unshared: true });
+      } catch (err: any) {
+        console.error('Failed to save newly added file on backend:', err);
+        // Kept in the tree as unsaved: the next save retries it and refreshes cannot drop it.
+        dirtyPathsRef.current.add(newFile.path);
+        toast.error(`Failed to create ${fileName}: ${err?.message || 'save failed'}. It is kept as unsaved; press Save to retry.`);
+      } finally {
+        creatingFileRef.current = false;
+        setFileActionBusy(null);
+      }
     }
   };
 
   const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    if (fileInputRef.current) fileInputRef.current.value = '';
     if (!file) return;
+    if (!workspaceWritable) {
+      toast.info('Workspace files are still loading. You can upload once they are ready.');
+      return;
+    }
+    if (fileActionBusy) return;
 
     const uploadName = isDotnet ? normalizeDotnetUploadName(file.name) : file.name;
     const filePath = `/workspace/${uploadName}`;
-    const exists = files.some(f => f.path === filePath);
+    const exists = filesRef.current.some(f => f.path === filePath);
 
-    if (!exists && files.length >= 5) {
+    if (!exists && filesRef.current.length >= 5) {
       toast.error('Workspace Limit Reached: You can have a maximum of 5 files in the workspace.');
       return;
     }
@@ -2508,52 +2867,53 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
       toast.info(`Renamed upload to ${uploadName} for .NET MVC compatibility`);
     }
 
+    if (exists && !window.confirm(`${uploadName} already exists. Replace its content with the uploaded file?`)) {
+      return;
+    }
+
+    // One upload at a time (repeated selections cannot send the same file twice).
+    setFileActionBusy('upload');
     const reader = new FileReader();
+    reader.onerror = () => {
+      setFileActionBusy(null);
+      toast.error(`Could not read ${file.name}.`);
+    };
     reader.onload = async (e) => {
       const fileContent = e.target?.result as string;
       const newFile = { name: uploadName, path: filePath, type: 'file', language: detectLanguage(uploadName), content: fileContent };
-      if (sessionId) {
-        // Optimistically add to files, open tab, and select it
-        setFiles(prev => {
-          const updated = [...prev];
-          const idx = updated.findIndex(f => f.path === newFile.path);
-          if (idx !== -1) {
-            updated[idx] = newFile;
-          } else {
-            updated.push(newFile);
-          }
-          return updated;
-        });
-        setOpenFilePaths(prev => {
-          if (prev.includes(newFile.path)) return prev;
-          return [...prev, newFile.path];
-        });
+      if (!sessionId) {
+        setFileActionBusy(null);
+        return;
+      }
+      // Optimistically add to files, open tab, and select it. Recorded as a local change so a
+      // list response requested before this upload cannot remove it from the tree.
+      listTrackerRef.current.noteLocalChange(newFile.path);
+      const newFilesList = [...filesRef.current];
+      const existingIdx = newFilesList.findIndex(f => f.path === newFile.path);
+      if (existingIdx !== -1) newFilesList[existingIdx] = newFile;
+      else newFilesList.push(newFile);
+      filesRef.current = newFilesList;
+      setFiles(newFilesList);
+      setOpenFilePaths(prev => (prev.includes(newFile.path) ? prev : [...prev, newFile.path]));
+      setLoadedPaths(prev => new Set(prev).add(newFile.path));
+      editVersionsRef.current.bump(newFile.path);
+      const targetIdx = newFilesList.findIndex(f => f.path === newFile.path);
+      if (targetIdx !== -1) selectFile(targetIdx, newFilesList).catch(() => { });
 
-        const newFilesList = [...files];
-        const existingIdx = newFilesList.findIndex(f => f.path === newFile.path);
-        if (existingIdx !== -1) {
-          newFilesList[existingIdx] = newFile;
-        } else {
-          newFilesList.push(newFile);
-        }
-        const targetIdx = newFilesList.findIndex(f => f.path === newFile.path);
-        if (targetIdx !== -1) {
-          selectFile(targetIdx, newFilesList);
-        }
-
-        // Save to backend and refresh in background
-        (async () => {
-          try {
-            await saveFile(newFile, sessionId);
-            await refreshFiles(false);
-          } catch (err) {
-            console.error('Failed to save uploaded file on backend:', err);
-          }
-        })();
+      try {
+        await persistFile(newFile.path, newFile.content);
+        toast.success(`Uploaded ${uploadName}`);
+        await refreshFiles(false, false, false, { unshared: true });
+      } catch (err: any) {
+        console.error('Failed to save uploaded file on backend:', err);
+        // Kept as unsaved (not silently lost): Save retries it, refreshes keep it.
+        dirtyPathsRef.current.add(newFile.path);
+        toast.error(`Upload of ${uploadName} failed: ${err?.message || 'save failed'}. It is kept as unsaved; press Save to retry.`);
+      } finally {
+        setFileActionBusy(null);
       }
     };
     reader.readAsText(file);
-    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleCloseFile = (e: React.MouseEvent, path: string) => {
@@ -2604,6 +2964,8 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
 
     markPathLoaded(path);
     dirtyPathsRef.current.add(path);
+    editVersionsRef.current.bump(path);
+    if (isMvcLab) mvc.markSourcesChanged(); // the last build no longer matches the sources
 
     // Immediately update ref so Run, Save, and tab switching always have the latest content with 0 latency
     if (filesRef.current[idx]) {
@@ -2747,12 +3109,12 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
               <button
                 type="button"
                 onClick={() => handleRequestSubtypeSwitch('console')}
-                disabled={isSwitchingSubtype || isRunning}
+                disabled={isSwitchingSubtype || isRunning || !!mvc.busy}
                 className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs font-bold transition-all ${
                   currentSubtype === 'console'
                     ? 'bg-white text-red-600 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                } ${isSwitchingSubtype || isRunning ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                } ${isSwitchingSubtype || isRunning || mvc.busy ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
                 title={currentSubtype === 'console' ? 'Console App Active' : 'Switch to .NET Console App'}
               >
                 {isSwitchingSubtype && pendingSubtype === 'console' ? (
@@ -2765,12 +3127,12 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
               <button
                 type="button"
                 onClick={() => handleRequestSubtypeSwitch('mvc')}
-                disabled={isSwitchingSubtype || isRunning}
+                disabled={isSwitchingSubtype || isRunning || !!mvc.busy}
                 className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs font-bold transition-all ${
                   currentSubtype === 'mvc'
                     ? 'bg-white text-indigo-600 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                } ${isSwitchingSubtype || isRunning ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                } ${isSwitchingSubtype || isRunning || mvc.busy ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
                 title={currentSubtype === 'mvc' ? 'MVC Web App Active' : 'Switch to .NET MVC Web App'}
               >
                 {isSwitchingSubtype && pendingSubtype === 'mvc' ? (
@@ -2800,19 +3162,59 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
             </button>
           )}
 
-          <button
-            onClick={handleRun}
-            disabled={isRunning}
-            className="flex items-center gap-2 px-5 py-2 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 disabled:opacity-50 text-white font-semibold text-xs sm:text-sm rounded-xl shadow-sm shadow-red-500/20 active:scale-95 transition-all cursor-pointer"
-            title="Run Code (Ctrl+Enter)"
-          >
-            {isRunning ? (
-              <RotateCw size={14} className="animate-spin text-white" />
-            ) : (
-              <Play size={14} className="fill-white text-white" />
-            )}
-            <span>{isRunning ? 'Running...' : 'Run'}</span>
-          </button>
+          {isMvcLab ? (
+            <>
+              {/* ASP.NET Core MVC: Run = save all, build (only if the code changed), start the app
+                  and show it in Final View. A build error stops there and opens the Errors tab. */}
+              <button
+                type="button"
+                onClick={async () => {
+                  setIsOutputCollapsed(false); // build output and startup logs appear in the Output panel
+                  const started = await mvc.run(false);
+                  // Files the build step cleaned up (e.g. an old duplicate Program.cs) disappear
+                  // from the tree without a manual refresh.
+                  refreshFiles(false, false, true).catch(() => {});
+                  if (!started && suggestsSessionGone(mvc.getLastError())) onSessionMaybeEnded?.();
+                }}
+                disabled={!!mvc.busy || !sessionId || sessionEnded}
+                className="flex items-center gap-2 px-4 sm:px-5 py-2 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-xs sm:text-sm rounded-xl shadow-sm shadow-red-500/20 active:scale-95 transition-all cursor-pointer"
+                title={mvc.view.app.status === 'running' ? 'Save all files, rebuild and restart the application if your code changed' : 'Save all files, build the project and start the web application'}
+              >
+                {mvc.busy === 'run' ? <RotateCw size={14} className="animate-spin text-white" /> : <Play size={14} className="fill-white text-white" />}
+                <span>{mvc.busy === 'run' ? actionProgressLabel('run', mvc.phase) : 'Run'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => mvc.openFinalView()}
+                disabled={!sessionId || sessionEnded}
+                className={`flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl font-semibold text-xs sm:text-sm border shadow-xs active:scale-95 transition-all cursor-pointer disabled:opacity-50 ${
+                  mvc.mode === 'final'
+                    ? 'bg-sky-600 text-white border-sky-600'
+                    : mvc.view.previewAvailable
+                      ? 'bg-sky-50 hover:bg-sky-100 text-sky-700 border-sky-300'
+                      : 'bg-white hover:bg-slate-50 text-slate-500 border-slate-200'
+                }`}
+                title={mvc.view.previewAvailable ? 'Show your running website inside the lab' : 'Please run your MVC application before opening the final view.'}
+              >
+                <Globe size={14} />
+                <span>Final View</span>
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={handleRun}
+              disabled={isRunning || sessionEnded}
+              className="flex items-center gap-2 px-5 py-2 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 disabled:opacity-50 text-white font-semibold text-xs sm:text-sm rounded-xl shadow-sm shadow-red-500/20 active:scale-95 transition-all cursor-pointer"
+              title="Run Code (Ctrl+Enter)"
+            >
+              {isRunning ? (
+                <RotateCw size={14} className="animate-spin text-white" />
+              ) : (
+                <Play size={14} className="fill-white text-white" />
+              )}
+              <span>{isRunning ? (runPhase === 'saving' ? 'Saving...' : isAndroid ? 'Building...' : 'Running...') : 'Run'}</span>
+            </button>
+          )}
 
           <button
             onClick={() => {
@@ -2844,31 +3246,45 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
               </button>
               <button
                 onClick={() => handleAddFile()}
-                className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
-                title="Options"
+                disabled={fileActionsDisabled}
+                className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                title={workspaceWritable ? 'New file' : 'Available once the workspace files have loaded'}
               >
                 <MoreVertical size={15} />
               </button>
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto py-2 pr-1 space-y-0.5">
+          <div className="flex-1 overflow-y-auto py-2 pr-1 space-y-0.5" aria-busy={workspaceStatus === 'loading' || workspaceStatus === 'initializing'}>
+            {files.length > 0 && workspaceStatus === 'initializing' && (
+              <div className="mb-2 flex items-center gap-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2 py-1.5 text-[11px] text-amber-800" role="status">
+                <Loader2 size={12} className="animate-spin shrink-0" />
+                <span>Workspace is still initializing. New File and Upload unlock when it is ready.</span>
+              </div>
+            )}
             {buildFileTree(files).map((node) => renderTreeNode(node, 0))}
-            {files.length === 0 && !isLoading && filesLoadError && (
-              <div className="py-6 px-3 text-center text-xs text-slate-500 space-y-2">
-                <div>{isRefreshingFiles ? 'Loading files...' : filesLoadError}</div>
+            {files.length === 0 && (workspaceStatus === 'loading' || workspaceStatus === 'initializing') && (
+              <div className="py-8 flex flex-col items-center gap-2 text-center text-xs text-slate-500" role="status" aria-live="polite">
+                <Loader2 size={18} className="animate-spin text-red-500" />
+                <span>Loading workspace files...</span>
+                {workspaceStatus === 'initializing' && (
+                  <span className="text-[11px] text-slate-400">Preparing your lab workspace. This can take a minute.</span>
+                )}
+              </div>
+            )}
+            {workspaceStatus === 'error' && (
+              <div className="py-6 px-3 text-center text-xs text-slate-500 space-y-2" role="alert">
+                <div>{filesLoadError || 'Could not load the workspace files.'}</div>
                 <button
-                  onClick={() => { filesRetryRef.current.attempts = 0; refreshFiles(false); }}
-                  className="text-red-600 hover:text-red-500 font-semibold cursor-pointer"
+                  onClick={retryWorkspaceLoad}
+                  disabled={isRefreshingFiles}
+                  className="text-red-600 hover:text-red-500 font-semibold cursor-pointer disabled:opacity-50"
                 >
-                  Retry
+                  {isRefreshingFiles ? 'Retrying...' : 'Retry'}
                 </button>
               </div>
             )}
-            {files.length === 0 && (isLoading || (isRefreshingFiles && !filesLoadError)) && (
-              <div className="py-8 text-center text-xs text-slate-400">Loading files...</div>
-            )}
-            {files.length === 0 && !isLoading && !isRefreshingFiles && !filesLoadError && (
+            {workspaceStatus === 'empty' && (
               <div className="py-8 text-center text-xs text-slate-400">
                 No files in workspace
               </div>
@@ -2878,19 +3294,23 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
           <div className="pt-3 border-t border-slate-100 flex flex-col gap-2 shrink-0">
             <button
               onClick={() => handleAddFile()}
-              className="w-full py-2.5 px-4 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-semibold text-xs rounded-xl flex items-center justify-center gap-2 shadow-sm shadow-red-500/20 active:scale-98 transition-all cursor-pointer"
+              disabled={fileActionsDisabled}
+              title={workspaceWritable ? undefined : 'Available once the workspace files have loaded'}
+              className="w-full py-2.5 px-4 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-semibold text-xs rounded-xl flex items-center justify-center gap-2 shadow-sm shadow-red-500/20 active:scale-98 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100"
             >
-              <Plus size={15} />
-              <span>New File</span>
+              {fileActionBusy === 'create' ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
+              <span>{fileActionBusy === 'create' ? 'Creating...' : 'New File'}</span>
             </button>
             <button
               onClick={() => fileInputRef.current?.click()}
-              className="w-full py-2.5 px-4 bg-white hover:bg-rose-50/50 text-rose-600 border border-rose-300 font-semibold text-xs rounded-xl flex items-center justify-center gap-2 active:scale-98 transition-all cursor-pointer"
+              disabled={fileActionsDisabled}
+              title={workspaceWritable ? undefined : 'Available once the workspace files have loaded'}
+              className="w-full py-2.5 px-4 bg-white hover:bg-rose-50/50 text-rose-600 border border-rose-300 font-semibold text-xs rounded-xl flex items-center justify-center gap-2 active:scale-98 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white disabled:active:scale-100"
             >
-              <Upload size={14} />
-              <span>Upload File</span>
+              {fileActionBusy === 'upload' ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+              <span>{fileActionBusy === 'upload' ? 'Uploading...' : 'Upload File'}</span>
             </button>
-            <input type="file" ref={fileInputRef} className="hidden" onChange={handleFileUpload} />
+            <input type="file" ref={fileInputRef} className="hidden" onChange={handleFileUpload} disabled={fileActionsDisabled} />
           </div>
         </div>
 
@@ -2907,6 +3327,28 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
             {/* Tab Bar */}
             <div className="bg-slate-50/70 border-b border-slate-200/80 px-3 pt-2.5 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-1.5 overflow-x-auto min-w-0">
+                {isMvcLab && (
+                  <div className="flex items-center rounded-lg border border-slate-200 bg-white p-0.5 mb-1 mr-1.5 shrink-0" role="tablist" aria-label="Centre view">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mvc.mode === 'code'}
+                      onClick={() => mvc.setMode('code')}
+                      className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${mvc.mode === 'code' ? 'bg-rose-50 text-rose-700' : 'text-slate-500 hover:text-slate-800'}`}
+                    >
+                      <Code2 size={12} /> Code Editor
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mvc.mode === 'final'}
+                      onClick={() => mvc.openFinalView()}
+                      className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${mvc.mode === 'final' ? 'bg-sky-50 text-sky-700' : 'text-slate-500 hover:text-slate-800'}`}
+                    >
+                      <Globe size={12} /> Final View
+                    </button>
+                  </div>
+                )}
                 {openFilePaths.map((path) => {
                   if (path === 'chrome-preview') {
                     const isActive = isPreviewTabActive;
@@ -2989,6 +3431,12 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
 
             {/* Monaco Editor Canvas */}
             <div className="bg-[#131722] flex-1 overflow-hidden relative rounded-b-2xl">
+              {isMvcLab && mvc.mode === 'final' && (
+                // Covers the editor without unmounting it (cursor, undo history and models stay).
+                <div className="absolute inset-0 z-10">
+                  <MvcFinalView rt={mvc} onBackToCode={() => mvc.setMode('code')} />
+                </div>
+              )}
               {isPreviewTabActive ? (
                 <TestingWorkspace
                   ref={testingWorkspaceRef}
@@ -3010,13 +3458,25 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
                   <Editor
                     height="100%"
                     language={activeFile.language}
-                    path={activeFile.path}
+                    path={modelPathFor(sessionId, activeFile.path)}
                     value={activeFile.content ?? ''}
                     onChange={handleEditorChange}
                     theme="vs-dark"
                     keepCurrentModel
                     onMount={(editor, monaco) => {
                       editorRef.current = editor;
+                      monacoRef.current = monaco;
+                      // An existing model is reused as-is on mount (the `value` prop only applies
+                      // on later changes): make sure it shows this file's loaded content.
+                      const shown = filesRef.current[activeFileIndexRef.current];
+                      if (
+                        shown &&
+                        typeof shown.content === 'string' &&
+                        !dirtyPathsRef.current.has(shown.path) &&
+                        editor.getValue() !== shown.content
+                      ) {
+                        editor.setValue(shown.content);
+                      }
                       try {
                         monaco.editor.defineTheme('lab-dark-theme', {
                           base: 'vs-dark',
@@ -3040,7 +3500,7 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
                       scrollBeyondLastLine: false,
                       padding: { top: 16, bottom: 16 },
                       automaticLayout: true,
-                      readOnly: !isContentReady,
+                      readOnly: !isContentReady || sessionEnded,
                       fontFamily: "'Fira Code', 'Cascadia Code', Consolas, Monaco, monospace",
                       lineNumbers: 'on',
                       renderLineHighlight: 'all',
@@ -3117,6 +3577,38 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
                   : 'w-full md:w-[var(--output-w)] md:min-w-[280px] md:max-w-[70%] h-[320px] md:h-full'
               }`}
             >
+              {isMvcLab ? (
+                <MvcOutputPanel
+                  rt={mvc}
+                  onOpenDiagnostic={openDiagnostic}
+                  headerControls={
+                    <>
+                      <button
+                        onClick={() => {
+                          setIsOutputCollapsed(false);
+                          setIsOutputMaximized((prev) => !prev);
+                        }}
+                        className="text-slate-500 hover:text-slate-800 text-xs p-1.5 rounded hover:bg-slate-200/70 transition-colors cursor-pointer"
+                        title={isOutputMaximized ? "Restore size" : "Maximize size"}
+                      >
+                        {isOutputMaximized ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                      </button>
+                      <button
+                        onClick={() => {
+                          setIsOutputMaximized(false);
+                          setIsOutputCollapsed((prev) => !prev);
+                        }}
+                        className="text-slate-500 hover:text-slate-800 text-xs p-1.5 rounded hover:bg-slate-200/70 transition-colors cursor-pointer"
+                        title={isOutputCollapsed ? "Expand output" : "Collapse output"}
+                      >
+                        <ChevronRight size={14} className="hidden md:block" />
+                        <ChevronDown size={14} className="block md:hidden" />
+                      </button>
+                    </>
+                  }
+                />
+              ) : (
+              <>
               {/* Output Header */}
               <div className="bg-slate-50/70 border-b border-slate-200/80 px-3 sm:px-4 flex items-center justify-between shrink-0 h-10">
                 <div className="flex items-center gap-3 sm:gap-4 h-full">
@@ -3242,42 +3734,49 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
                 </div>
               </div>
 
-              {/* Output Screen */}
-              <div className={`bg-[#131722] flex-1 ${outputTab === 'plot' ? 'p-2' : 'p-4'} font-mono text-xs sm:text-sm text-slate-100 overflow-y-auto flex flex-col justify-between rounded-b-2xl select-text`}>
+              {/* Output Screen. One scroll area (the output itself) and a status line pinned below
+                  it: the old layout nested two scroll containers without min-h-0, which left a
+                  large empty gap, double scrollbars and clipped output. Long lines wrap instead of
+                  scrolling sideways; the program's own line breaks are kept. */}
+              <div className="bg-[#131722] flex-1 min-h-0 flex flex-col rounded-b-2xl overflow-hidden font-mono text-xs sm:text-sm text-slate-100 select-text">
                 {outputTab === 'plot' && terminalOutput.plotHtml ? (
-                  <div className="relative w-full h-full min-h-[300px] flex flex-col bg-white rounded-xl overflow-hidden shadow-inner">
-                    <iframe
-                      srcDoc={terminalOutput.plotHtml}
-                      className="w-full h-full border-0 bg-white"
-                      title="Interactive Plot"
-                      sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
-                    />
+                  <div className="flex-1 min-h-0 p-2">
+                    <div className="relative w-full h-full flex flex-col bg-white rounded-xl overflow-hidden shadow-inner">
+                      <iframe
+                        srcDoc={terminalOutput.plotHtml}
+                        className="w-full h-full border-0 bg-white"
+                        title="Interactive Plot"
+                        sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
+                      />
+                    </div>
                   </div>
                 ) : outputTab === 'preview' && webPreviewCode ? (
-                  <iframe
-                    srcDoc={webPreviewCode}
-                    className="w-full h-full border-0 bg-white rounded-lg"
-                    title="Web Preview"
-                    sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-                  />
+                  <div className="flex-1 min-h-0 p-2">
+                    <iframe
+                      srcDoc={webPreviewCode}
+                      className="w-full h-full border-0 bg-white rounded-lg"
+                      title="Web Preview"
+                      sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                    />
+                  </div>
                 ) : outputTab === 'logs' ? (
-                  <pre className="font-mono text-xs sm:text-sm whitespace-pre-wrap leading-relaxed select-text text-slate-300 m-0 font-normal">
-                    {androidBuildLogs}
-                  </pre>
+                  <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-3">
+                    <pre className={`${OUTPUT_PRE_CLASS} text-slate-300`}>{androidBuildLogs}</pre>
+                  </div>
                 ) : (
-                  <div className="flex flex-col h-full justify-between">
-                    <div className="flex-1 overflow-y-auto">
+                  <>
+                    <div ref={outputScrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 pt-3 pb-2">
                       {/* Command Prompt line */}
-                      <div className="text-sky-400 font-semibold mb-2 select-text font-mono">
+                      <div className="text-sky-400 font-semibold mb-1.5 font-mono wrap-anywhere">
                         $ {terminalOutput.command || (isAndroid ? './build.sh' : isDotnet ? 'dotnet run' : (isJava || activeFile?.language === 'java' || activeFile?.name?.endsWith('.java')) ? `java ${activeFile?.name || 'Main.java'}` : `python ${activeFile?.name || 'main.py'}`)}
                       </div>
 
                       {/* Interactive graph notification banner */}
                       {terminalOutput.plotHtml && (
-                        <div className="my-2.5 p-2.5 bg-slate-800/90 border border-slate-700/80 rounded-xl flex items-center justify-between gap-3 shadow-xs font-sans">
-                          <div className="flex items-center gap-2.5 text-xs text-slate-200">
+                        <div className="my-2 p-2.5 bg-slate-800/90 border border-slate-700/80 rounded-xl flex items-center justify-between gap-3 shadow-xs font-sans">
+                          <div className="flex items-center gap-2.5 text-xs text-slate-200 min-w-0">
                             <LineChart size={16} className="text-emerald-400 shrink-0" />
-                            <span>Interactive graph generated successfully</span>
+                            <span className="truncate">Interactive graph generated successfully</span>
                           </div>
                           <button
                             onClick={() => setOutputTab('plot')}
@@ -3291,101 +3790,120 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
 
                       {/* Console / Terminal output content */}
                       {consoleSession?.active ? (
-                        <div>
+                        <>
                           {consoleSession.output && (
-                            <pre className="font-mono text-xs sm:text-sm whitespace-pre overflow-x-auto leading-relaxed select-text text-slate-100 m-0 font-normal">
-                              {consoleSession.output}
-                            </pre>
+                            <pre className={`${OUTPUT_PRE_CLASS} text-slate-100`}>{consoleSession.output}</pre>
                           )}
-
-                          {consoleSession.error && (
-                            <pre className="font-mono text-xs sm:text-sm whitespace-pre-wrap overflow-x-auto leading-relaxed select-text text-rose-400 mt-2 m-0 font-normal">
-                              {consoleSession.error}
-                            </pre>
+                          {consoleSession.error && !(lastRun?.outcome === 'build_failed' && lastRun.diagnostics.some((d) => d.severity === 'error')) && (
+                            <pre className={`${OUTPUT_PRE_CLASS} text-rose-400 mt-1.5`}>{consoleSession.error}</pre>
                           )}
-
-                          {needsInput && (
-                            <form onSubmit={handleTerminalConsoleSubmit} className="flex items-center gap-2 mt-2">
+                          {needsInput && !sessionEnded && (
+                            <form onSubmit={handleTerminalConsoleSubmit} className="flex items-center gap-2 mt-1.5">
                               <span className="text-yellow-400 font-mono text-sm">&gt;</span>
                               <input
                                 type="text"
                                 value={consoleInputValue}
                                 onChange={(e) => setConsoleInputValue(e.target.value)}
-                                className="flex-1 bg-transparent border-b border-rose-500/60 focus:border-rose-500 outline-none text-yellow-300 font-mono text-xs sm:text-sm py-0.5"
+                                className="flex-1 min-w-0 bg-transparent border-b border-rose-500/60 focus:border-rose-500 outline-none text-yellow-300 font-mono text-xs sm:text-sm py-0.5"
                                 placeholder="Type input and press Enter"
                                 autoFocus
                               />
                               <button
                                 type="submit"
-                                className="px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded text-[10px] font-bold uppercase tracking-wider cursor-pointer"
+                                className="px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded text-[10px] font-bold uppercase tracking-wider cursor-pointer shrink-0"
                               >
                                 Send
                               </button>
                             </form>
                           )}
-
                           {!needsInput && !consoleSession.isRunning && consoleSession.success && !consoleSession.output && (
-                            <div className="text-slate-500 text-xs italic mt-1">
-                              (Program finished with no output)
-                            </div>
+                            <div className="text-slate-500 text-xs italic">(Program finished with no output)</div>
                           )}
-                        </div>
+                        </>
                       ) : (
-                        <div>
+                        <>
                           {cleanDotnetOutput(terminalOutput.output) ? (
-                            <pre className="font-mono text-xs sm:text-sm whitespace-pre overflow-x-auto leading-relaxed select-text text-slate-100 m-0 font-normal">
-                              {cleanDotnetOutput(terminalOutput.output)}
-                            </pre>
+                            <pre className={`${OUTPUT_PRE_CLASS} text-slate-100`}>{cleanDotnetOutput(terminalOutput.output)}</pre>
                           ) : terminalOutput.status === 'success' ? (
-                            <div className="text-slate-500 text-xs italic select-text">
-                              (Program finished with no output)
-                            </div>
+                            <div className="text-slate-500 text-xs italic">(Program finished with no output)</div>
                           ) : null}
                           {cleanDotnetOutput(terminalOutput.error || '') && (
-                            <pre className="font-mono text-xs sm:text-sm whitespace-pre-wrap overflow-x-auto leading-relaxed select-text text-rose-400 mt-2 m-0 font-normal">
-                              {cleanDotnetOutput(terminalOutput.error || '')}
-                            </pre>
+                            <pre className={`${OUTPUT_PRE_CLASS} text-rose-400 mt-1.5`}>{cleanDotnetOutput(terminalOutput.error || '')}</pre>
                           )}
                           {terminalOutput.status === 'idle' && !cleanDotnetOutput(terminalOutput.output) && !cleanDotnetOutput(terminalOutput.error || '') && !isRunning && (
-                            <div className="text-slate-500 text-xs italic mt-1">
-                              Click &quot;Run&quot; to execute your program.
+                            <div className="text-slate-500 text-xs italic">Click &quot;Run&quot; to execute your program.</div>
+                          )}
+                        </>
+                      )}
+
+                      {/* Compiler diagnostics (.NET): file(line,col): error CODE: message. Click to open. */}
+                      {!isRunning && lastRun && lastRun.diagnostics.length > 0 && (
+                        <div className="mt-2">
+                          {lastRun.outcome === 'build_failed' && (
+                            <div className="flex items-center gap-1.5 text-rose-400 text-xs font-sans font-semibold mb-1">
+                              <AlertTriangle size={13} className="shrink-0" />
+                              <span>
+                                Build failed with {lastRun.diagnostics.filter((d) => d.severity === 'error').length} error(s). The program was not run.
+                              </span>
                             </div>
                           )}
+                          <ul className="m-0 p-0 list-none">
+                            {lastRun.diagnostics.map((d, i) => (
+                              <li key={`${d.file}:${d.line}:${d.column}:${d.code}:${i}`}>
+                                <button
+                                  type="button"
+                                  disabled={!d.file}
+                                  onClick={() => d.file && openDiagnostic(d.file, d.line, d.column)}
+                                  title={d.file ? `Open ${d.file}${d.line ? ` at line ${d.line}` : ''}` : undefined}
+                                  className={`w-full text-left rounded px-1.5 -mx-1.5 py-0.5 leading-relaxed whitespace-pre-wrap wrap-anywhere ${
+                                    d.severity === 'error' ? 'text-rose-400' : 'text-amber-300'
+                                  } ${d.file ? 'hover:bg-white/5 cursor-pointer' : 'cursor-default'}`}
+                                >
+                                  {formatRunDiagnostic(d)}
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
                         </div>
                       )}
                     </div>
 
-                    {/* Completion Badges at the bottom */}
-                    <div className="shrink-0 pt-2 border-t border-slate-800/80 mt-2">
-                      {isRunning || (consoleSession?.active && consoleSession.isRunning) ? (
-                        <div className="flex items-center gap-2 text-amber-400 font-medium text-xs">
-                          <RotateCw size={13} className="animate-spin text-amber-400" />
-                          <span>Running program...</span>
-                        </div>
-                      ) : consoleSession?.active && needsInput ? (
-                        <div className="flex items-center gap-2 text-amber-400 font-medium text-xs">
-                          <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                          <span>Waiting for input...</span>
-                        </div>
-                      ) : (consoleSession?.active && consoleSession.success) || (!consoleSession?.active && terminalOutput.status === 'success') ? (
-                        <div className="flex items-center gap-2 text-emerald-400 font-medium text-xs">
-                          <div className="w-4 h-4 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
-                            <Check size={11} className="stroke-[3]" />
+                    {/* Status line, pinned below the output */}
+                    {(() => {
+                      const running = isRunning || Boolean(consoleSession?.active && consoleSession.isRunning);
+                      if (!running && consoleSession?.active && needsInput) {
+                        return (
+                          <div className="shrink-0 px-4 py-2 border-t border-slate-800/80 flex items-center gap-2 text-amber-400 font-sans font-medium text-xs">
+                            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+                            <span>Waiting for input...</span>
                           </div>
-                          <span>Process completed successfully</span>
+                        );
+                      }
+                      const outcome: RunOutcome | null =
+                        lastRun?.outcome ?? (terminalOutput.status === 'success' ? 'success' : terminalOutput.status === 'error' ? 'error' : null);
+                      const label = running && runPhase === 'saving'
+                        ? 'Saving files...'
+                        : runStatusLabel({ running, compiled: isDotnet, outcome, exitCode: lastRun?.exitCode });
+                      if (!label) return null;
+                      const tone = running ? 'text-amber-400' : outcome === 'success' ? 'text-emerald-400' : 'text-rose-400';
+                      return (
+                        <div className={`shrink-0 px-4 py-2 border-t border-slate-800/80 flex items-center gap-2 font-sans font-medium text-xs ${tone}`}>
+                          {running ? (
+                            <RotateCw size={13} className="animate-spin" />
+                          ) : outcome === 'success' ? (
+                            <CheckCircle2 size={14} />
+                          ) : (
+                            <XCircle size={14} />
+                          )}
+                          <span>{label}</span>
                         </div>
-                      ) : (consoleSession?.active && consoleSession.error) || (!consoleSession?.active && terminalOutput.status === 'error') ? (
-                        <div className="flex items-center gap-2 text-rose-400 font-medium text-xs">
-                          <div className="w-4 h-4 rounded-full bg-rose-500/20 text-rose-400 flex items-center justify-center">
-                            <X size={11} className="stroke-[3]" />
-                          </div>
-                          <span>Process exited with error</span>
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
+                      );
+                    })()}
+                  </>
                 )}
               </div>
+              </>
+              )}
             </div>
           )}
         </div>
@@ -3413,11 +3931,11 @@ const CloudEditor = ({ session: propSession, onStopLab, onBack, remainingTime }:
 
             <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-3.5 text-xs text-slate-600 leading-relaxed">
               <p>
-                Switching will load the starter template for{' '}
+                Switching opens your{' '}
                 <strong className="text-slate-800">
                   {pendingSubtype === 'mvc' ? 'MVC Web Application' : 'Console Application'}
                 </strong>{' '}
-                into your workspace.
+                project (its starter template the first time). Your current project is saved and kept, and comes back when you switch again.
               </p>
               <p className="mt-1 text-slate-500">
                 Your container session remains active without waiting for stop/start cycles.

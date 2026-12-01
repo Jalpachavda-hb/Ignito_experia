@@ -15,6 +15,7 @@ import labSessionRepository from "../repositories/LabSessionRepository.js";
 import { ENV } from "../config/env.js";
 import userWorkspaceService from "./UserWorkspaceService.js";
 import { resolveInsideWorkspace } from "../lib/workspacePath.js";
+import { canUseContainerWorkspace, isWorkspaceReady, withSessionLock } from "../lib/workspaceState.js";
 
 // Dynamically resolve the parent directory of backend as the local workspace root
 const getLocalWorkspaceRoot = () => {
@@ -209,13 +210,12 @@ const detectLanguageFromPath = (filePath) => {
   return "plaintext";
 };
 
-const isBinaryExt = (name) => {
-  const ext = (name.split(".").pop() || "").toLowerCase();
-  return ["png", "jpg", "jpeg", "gif", "ico", "pdf", "jar", "zip", "tar", "gz", "exe", "dll"].includes(ext);
-};
-
-// In-memory S3 starter files cache: key -> Array of { name, path, type, language, content, size }
-const s3StarterCache = new Map();
+const BINARY_EXTENSIONS = new Set([
+  "png", "jpg", "jpeg", "gif", "ico", "webp", "bmp", "svgz", "pdf",
+  "jar", "aar", "war", "class", "so", "dll", "exe", "zip", "tar", "gz", "tgz", "7z",
+  "jks", "keystore", "apk", "aab", "ttf", "otf", "woff", "woff2", "mp3", "mp4", "wav",
+]);
+const isBinaryExt = (name) => BINARY_EXTENSIONS.has((String(name).split(".").pop() || "").toLowerCase());
 
 const cloneFileRecord = (f) => ({
   name: f.name,
@@ -226,304 +226,390 @@ const cloneFileRecord = (f) => ({
   size: f.size ?? (typeof f.content === "string" ? Buffer.byteLength(f.content) : 0),
 });
 
+const errorWithCode = (message, code, extra = {}) => Object.assign(new Error(message), { code, ...extra });
+
+// ---------------------------------------------------------------------------------------------
+// S3 starter templates
+//
+// Each starter template is ONE gzip tarball in the lab-files bucket (see getStarterAssetKey):
+//   lab-assets/android/starter/latest.tar.gz
+//   lab-assets/dotnet/console-snippet/latest.tar.gz
+//   lab-assets/dotnet/mvc/latest.tar.gz
+//   lab-assets/datascience/notebook/latest.tar.gz
+// Student edits are NOT written to S3 (session store + container + MySQL user_lab_workspaces).
+// ---------------------------------------------------------------------------------------------
+
+/** Minimal tar reader: ustar prefix, GNU long names ('L') and pax 'path' records ('x'). */
+export const parseTarEntries = (tar) => {
+  const entries = [];
+  let offset = 0;
+  let longName = null;
+  let paxPath = null;
+  const readStr = (buf, start, end) => buf.subarray(start, end).toString("utf8").replace(/\0.*$/s, "");
+  while (offset + 512 <= tar.length) {
+    const header = tar.subarray(offset, offset + 512);
+    if (header.every((b) => b === 0)) break;
+    let name = readStr(header, 0, 100);
+    const magic = readStr(header, 257, 263);
+    const prefix = magic.startsWith("ustar") ? readStr(header, 345, 500) : "";
+    if (prefix) name = `${prefix}/${name}`;
+    const size = parseInt(readStr(header, 124, 136).trim() || "0", 8) || 0;
+    const typeflag = String.fromCharCode(header[156]);
+    const dataStart = offset + 512;
+    const data = tar.subarray(dataStart, dataStart + size);
+    offset = dataStart + Math.ceil(size / 512) * 512;
+
+    if (typeflag === "L") { longName = data.toString("utf8").replace(/\0.*$/s, ""); continue; }
+    if (typeflag === "x") {
+      const match = /\d+ path=([^\n]*)\n/.exec(data.toString("utf8"));
+      paxPath = match ? match[1] : null;
+      continue;
+    }
+    if (typeflag === "g") continue;
+    const fullName = paxPath || longName || name;
+    longName = null;
+    paxPath = null;
+    if (typeflag === "0" || typeflag === "\0" || typeflag === "7") {
+      entries.push({ name: fullName, size, data });
+    }
+  }
+  return entries;
+};
+
+const STARTER_CACHE_TTL_MS = Number(process.env.STARTER_CACHE_TTL_MS || 10 * 60 * 1000);
+// key -> { at, files }   (templates are shared by every student of a lab; "latest" can be republished)
+const s3StarterCache = new Map();
+const s3StarterInFlight = new Map();
+
+const downloadStarterTemplate = async (bucket, key) => {
+  const t0 = Date.now();
+  const presignedUrl = await getPresignedUrl(bucket, key, 3600);
+  let res;
+  try {
+    res = await fetch(presignedUrl);
+  } catch (err) {
+    throw errorWithCode(`Could not reach S3 for starter files: ${err.message}`, "STARTER_FETCH_FAILED");
+  }
+  if (res.status === 404) {
+    console.warn(`[fileRepository] Starter template s3://${bucket}/${key} does not exist (HTTP 404)`);
+    return [];
+  }
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    const awsCode = /<Code>([^<]+)<\/Code>/.exec(body)?.[1] || `HTTP ${res.status}`;
+    console.error(`[fileRepository] Starter template download failed for s3://${bucket}/${key}: ${awsCode}`);
+    throw errorWithCode(`Starter files could not be downloaded (${awsCode}).`, "STARTER_FETCH_FAILED", { awsCode });
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  let tar;
+  try {
+    tar = zlib.gunzipSync(buf);
+  } catch (err) {
+    throw errorWithCode(`Starter archive is not a valid .tar.gz: ${err.message}`, "STARTER_FETCH_FAILED");
+  }
+  const files = [];
+  for (const entry of parseTarEntries(tar)) {
+    const rawName = entry.name.replace(/^\.\//, "");
+    if (!rawName || rawName.endsWith("/")) continue;
+    const fileName = rawName.split("/").pop();
+    const filePath = "/workspace/" + rawName;
+    files.push({
+      name: fileName,
+      path: filePath,
+      type: "file",
+      language: detectLanguageFromPath(filePath),
+      content: !isBinaryExt(fileName) && entry.size < 500 * 1024 ? entry.data.toString("utf8") : "",
+      size: entry.size,
+    });
+  }
+  console.log(`[fileRepository] [TIMING] starter s3://${bucket}/${key}: ${files.length} files, ${buf.length} bytes, ${Date.now() - t0} ms`);
+  return files;
+};
+
+export const clearStarterCache = () => {
+  s3StarterCache.clear();
+  s3StarterInFlight.clear();
+};
+
+/**
+ * Starter files for the session's template. [] when the lab has no template or the template does
+ * not exist. Throws code STARTER_FETCH_FAILED on a real S3/network failure (never "empty").
+ */
 export const fetchStarterFilesFromS3 = async (session) => {
   if (session && !session.dotnetSubtype && session.sessionId) {
     try {
       const dbSess = await labSessionRepository.getSessionById(session.sessionId);
-      if (dbSess?.Subtype) {
-        session.dotnetSubtype = dbSess.Subtype;
-      }
+      if (dbSess?.Subtype) session.dotnetSubtype = dbSess.Subtype;
     } catch (_) {}
   }
   const key = getStarterAssetKey(session);
   if (!key) return [];
 
-  if (s3StarterCache.has(key)) {
-    return s3StarterCache.get(key).map(cloneFileRecord);
-  }
+  const hit = s3StarterCache.get(key);
+  if (hit && Date.now() - hit.at < STARTER_CACHE_TTL_MS) return hit.files.map(cloneFileRecord);
 
   const bucket = ENV.testCasesBucket || "vlab-dev-lab-files-0kdrg0q8";
-  console.log(`[fileRepository] Fetching starter files directly from S3: s3://${bucket}/${key}`);
+  let pending = s3StarterInFlight.get(key);
+  if (!pending) {
+    pending = downloadStarterTemplate(bucket, key)
+      .then((files) => {
+        s3StarterCache.set(key, { at: Date.now(), files: files.map(cloneFileRecord) });
+        return files;
+      })
+      .finally(() => s3StarterInFlight.delete(key));
+    s3StarterInFlight.set(key, pending);
+  }
+  const files = await pending;
+  return files.map(cloneFileRecord);
+};
+
+// ---------------------------------------------------------------------------------------------
+// Session file records
+//
+// session.files holds the workspace tree. Entries written through the IDE carry:
+//   savedAt      when the student saved it          rev   per-path save counter
+//   syncPending  true while the container does not have this content yet (saved before the
+//                workspace was READY, or the container write failed). The bootstrap replays
+//                these into the container when it finishes.
+// session.filesIndexed = true once the tree was listed from a READY container; afterwards the
+// tree is maintained by save/delete/rename and only re-listed on an explicit refresh.
+// ---------------------------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------------------------
+// DynamoDB item-size safety
+//
+// session.files lives inside ONE DynamoDB item (400 KB hard limit, including every other session
+// attribute). DynamoDB rejects an oversized UpdateItem as a whole (ValidationException), so there
+// are no partial writes, but a rejected write after the container was updated would leave the
+// store stale. Rule: keep the serialized files array under SESSION_FILES_BUDGET_BYTES by dropping
+// CACHED bodies the container already has (re-read on demand). Bodies that exist only here
+// (syncPending) are never dropped; if they alone do not fit, the write is refused up front.
+// ---------------------------------------------------------------------------------------------
+const SESSION_FILES_BUDGET_BYTES = Number(process.env.SESSION_FILES_BUDGET_BYTES || 300 * 1024);
+const jsonBytes = (value) => Buffer.byteLength(JSON.stringify(value ?? null));
+
+export const fitFilesToBudget = (files, { keepPath = null, budget = SESSION_FILES_BUDGET_BYTES } = {}) => {
+  let size = jsonBytes(files);
+  if (size <= budget) return { files, size, evicted: 0 };
+  const out = [...files];
+  const candidates = out
+    .map((f, i) => ({ f, i }))
+    .filter(({ f }) => typeof f?.content === "string" && f.content.length > 0 && !f.syncPending)
+    .sort((a, b) => (a.f.path === keepPath) - (b.f.path === keepPath) || b.f.content.length - a.f.content.length);
+  let evicted = 0;
+  for (const { i } of candidates) {
+    if (size <= budget) break;
+    const { content, ...rest } = out[i];
+    out[i] = rest;
+    size = jsonBytes(out);
+    evicted += 1;
+  }
+  if (size > budget) {
+    throw errorWithCode(
+      `The lab's unsynced files (${Math.ceil(size / 1024)} KB) exceed the ${Math.floor(budget / 1024)} KB the session can hold before the lab is ready. Wait until the lab finishes starting, then save again.`,
+      "WORKSPACE_STATE_TOO_LARGE",
+      { size, budget },
+    );
+  }
+  return { files: out, size, evicted };
+};
+
+const isItemTooLarge = (err) =>
+  err?.name === "ValidationException" && /size|exceed/i.test(err?.message || "");
+
+/** Write session.files (budget-fitted); DynamoDB size rejections become WORKSPACE_STATE_TOO_LARGE. */
+const writeSessionFiles = async (sessionId, files, extra = {}, { keepPath = null } = {}) => {
+  const fitted = fitFilesToBudget(files, { keepPath });
+  if (fitted.evicted) {
+    console.log(`[fileRepository] session ${sessionId}: dropped ${fitted.evicted} cached body(ies) to stay under the item size budget (${Math.ceil(fitted.size / 1024)} KB)`);
+  }
   try {
-    const presignedUrl = await getPresignedUrl(bucket, key, 3600);
-    const res = await fetch(presignedUrl);
-    if (!res.ok) {
-      console.warn(`[fileRepository] Failed to download starter tarball from S3: HTTP ${res.status}`);
-      return [];
-    }
-    const buf = Buffer.from(await res.arrayBuffer());
-    const tar = zlib.gunzipSync(buf);
-
-    let offset = 0;
-    const files = [];
-    while (offset + 512 <= tar.length) {
-      const header = tar.subarray(offset, offset + 512);
-      if (header.every((b) => b === 0)) break;
-      let name = header.subarray(0, 100).toString("utf8").replace(/\0.*$/, "").trim();
-      const prefix = header.subarray(345, 500).toString("utf8").replace(/\0.*$/, "").trim();
-      if (prefix) name = prefix + "/" + name;
-      const sizeStr = header.subarray(124, 136).toString("utf8").replace(/\0.*$/, "").trim();
-      const size = parseInt(sizeStr, 8) || 0;
-      const typeflag = String.fromCharCode(header[156]);
-      offset += 512;
-      if (typeflag === "0" || typeflag === "\0") {
-        const rawName = name.replace(/^\.\//, "");
-        const fileName = rawName.split("/").pop();
-        const filePath = "/workspace/" + rawName;
-        let content = "";
-        if (!isBinaryExt(fileName) && size < 500 * 1024) {
-          content = tar.subarray(offset, offset + size).toString("utf8");
-        }
-        files.push({
-          name: fileName,
-          path: filePath,
-          type: "file",
-          language: detectLanguageFromPath(filePath),
-          content,
-          size,
-        });
-      }
-      offset += Math.ceil(size / 512) * 512;
-    }
-
-    if (files.length > 0) {
-      s3StarterCache.set(key, files.map(cloneFileRecord));
-    }
-    return files.map(cloneFileRecord);
+    await updateSession(sessionId, { files: fitted.files, ...extra });
   } catch (err) {
-    console.error(`[fileRepository] Failed to read starter files from S3:`, err.message);
-    return [];
+    if (isItemTooLarge(err)) {
+      throw errorWithCode("The lab session record is too large to store this change.", "WORKSPACE_STATE_TOO_LARGE", { cause: err.message });
+    }
+    throw err;
+  }
+  return fitted.files;
+};
+
+/** Kept for callers; the in-memory tree index was removed (the session store is the cache). */
+export const invalidateWorkspaceIndex = (_sessionId) => {};
+
+const isUserSaved = (f) => Boolean(f && f.savedAt);
+
+const overlaySaved = (tree, savedEntries) => {
+  const byPath = new Map(tree.map((f) => [f.path, f]));
+  for (const saved of savedEntries) byPath.set(saved.path, { ...(byPath.get(saved.path) || {}), ...saved });
+  return [...byPath.values()];
+};
+
+const hasUsableCachedContent = (entry, filePath) =>
+  Boolean(entry) &&
+  typeof entry.content === "string" &&
+  !(entry.content.trim() === "" && /\/res\/.+\.xml$/i.test(filePath || ""));
+
+const labFlags = (session) => {
+  const labId = (session?.labId || "").toLowerCase();
+  const labType = (session?.labType || "").toLowerCase();
+  return { isDotnet: labType === "dotnet" || labId === "dotnet-lab" || labId.includes("dotnet") };
+};
+
+const hydrateSubtype = async (session, sessionId) => {
+  if (session && !session.dotnetSubtype) {
+    try {
+      const dbSess = await labSessionRepository.getSessionById(sessionId);
+      if (dbSess?.Subtype) session.dotnetSubtype = dbSess.Subtype;
+    } catch (_) {}
   }
 };
 
-// In-memory Workspace Index and File Content Cache (LRU)
-const workspaceIndexCache = new Map();
-const fileContentCache = new Map();
-
-export const invalidateWorkspaceIndex = (sessionId) => {
-  workspaceIndexCache.delete(sessionId);
-};
-
-const getCacheKey = (sessionId, filePath) => `${sessionId}:${filePath}`;
+const HIDDEN_PATH_FILTER = (file) =>
+  file.name !== "run_android_build.sh" &&
+  file.name !== "sitecustomize.py" &&
+  !file.path.endsWith("/sitecustomize.py") &&
+  !file.path.includes(".vlab_tmp") &&
+  !file.path.includes(".tmp") &&
+  !file.path.includes("/build/") &&
+  !file.path.includes("/.gradle/") &&
+  !file.path.includes("/intermediates/") &&
+  !file.path.includes("/generated/");
 
 // Concurrent list requests for one session share a single lookup (the editor, refresh button
 // and cache-busted retries used to start one container/SSM listing each).
 const listInFlight = new Map();
 
-export const listFilesShared = (sessionId) => {
-  const running = listInFlight.get(sessionId);
+export const listFilesShared = (sessionId, options = {}) => {
+  const key = `${sessionId}:${options.refresh ? "r" : ""}`;
+  const running = listInFlight.get(key);
   if (running) return running;
-  const promise = listFiles(sessionId).finally(() => listInFlight.delete(sessionId));
-  listInFlight.set(sessionId, promise);
+  const promise = listFiles(sessionId, options).finally(() => listInFlight.delete(key));
+  listInFlight.set(key, promise);
   return promise;
 };
 
-export const listFiles = async (sessionId) => {
-  console.log(`[listFiles] Fetching session details for sessionId: ${sessionId}`);
-  const session = await getSession(sessionId);
-  if (session && !session.dotnetSubtype) {
-    try {
-      const dbSess = await labSessionRepository.getSessionById(sessionId);
-      if (dbSess?.Subtype) {
-        session.dotnetSubtype = dbSess.Subtype;
-      }
-    } catch (_) {}
+const listFromContainer = async (sessionId, session) => {
+  const cached = Array.isArray(session.files) ? session.files : [];
+  let containerFiles;
+  try {
+    containerFiles = (await getFilesFromContainer(session)) || [];
+  } catch (err) {
+    console.error("[listFiles] Container list failed:", err.message);
+    // Fall back to the last good cached tree; with nothing cached, report the failure
+    // instead of pretending the workspace is empty.
+    if (cached.length) return cached;
+    throw errorWithCode("Could not read the lab workspace. Please retry.", "WORKSPACE_LIST_FAILED");
   }
 
-  // Phase 2: In-memory index hit
-  if (workspaceIndexCache.has(sessionId)) {
-    console.log(`[listFiles] Index hit. Returning cached file tree for session: ${sessionId}`);
-    return workspaceIndexCache.get(sessionId);
-  }
-
-  let result = [];
-
-  const getUnfilteredList = async () => {
-    if (session?.files && session.files.length > 0) {
-      console.log(`[listFiles] DB Cache hit. Returning ${session.files.length} files from session DB cache.`);
-      return session.files;
-    }
-
-    const hasLiveContainer =
-      session?.status === "running" &&
-      Boolean(session.taskArn || session.apiBaseUrl);
-
-    if (hasLiveContainer) {
-      try {
-        console.log(`[listFiles] Listing files from live container runtime for session: ${sessionId}`);
-        const files = await getFilesFromContainer(session);
-        const containerFiles = files || [];
-        console.log(`[listFiles] Live container returned ${containerFiles.length} files. Updating session cache...`);
-        const isReady = session?.bootstrapState === "READY" || session?.isBootstrapped === true;
-        if (containerFiles.length > 0 && isReady) {
-          // Keep previously cached file bodies so reopen stays fast when HTTP→SSM is slow
-          const prevByPath = new Map((session.files || []).map((f) => [f.path, f]));
-          const dbFiles = containerFiles.map((file) => {
-            const { content, ...rest } = file;
-            const prev = prevByPath.get(rest.path);
-            if (prev && typeof prev.content === "string") {
-              return { ...rest, content: prev.content };
-            }
-            if (content && content.length < 100000) {
-              return file;
-            }
-            return rest;
-          });
-          await updateSession(sessionId, { files: dbFiles }).catch((e) => {
-            console.warn(`[listFiles] Failed to update session files cache in DB: ${e.message}`);
-          });
-        }
-        return containerFiles;
-      } catch (err) {
-        console.error("[listFiles] Container list failed:", err.message);
-        // Fall back to the last good cached tree; with nothing cached, report the failure
-        // instead of pretending the workspace is empty.
-        if (session?.files?.length) return session.files;
-        const failure = new Error("Could not read the lab workspace. Please retry.");
-        failure.code = "WORKSPACE_LIST_FAILED";
-        throw failure;
+  // Merge under the session lock with the LATEST record, so a save that finished while the
+  // container was being listed is not dropped.
+  return withSessionLock(sessionId, async () => {
+    const latest = (await getSession(sessionId)) || session;
+    const prev = Array.isArray(latest.files) ? latest.files : [];
+    const prevByPath = new Map(prev.map((f) => [f.path, f]));
+    const merged = containerFiles.map((file) => {
+      const { content, ...rest } = file;
+      const before = prevByPath.get(rest.path);
+      if (before && typeof before.content === "string") {
+        const { name, path: p, type, language, ...meta } = before;
+        return { ...rest, ...meta, content: before.content };
       }
-    }
-
-    const labId = (session?.labId || "").toLowerCase();
-    const labType = (session?.labType || "").toLowerCase();
-    const isDotnet = labType === "dotnet" || labId === "dotnet-lab" || labId.includes("dotnet");
-
-    if (!session?.taskArn && !isDotnet) {
-      const root = getLocalWorkspaceRoot();
-      if (fs.existsSync(root)) {
-        try {
-          const scanned = scanLocalFiles(root);
-          if (scanned?.length > 0) return scanned;
-        } catch (err) {
-          console.error("[listFiles] Local scan error:", err.message);
-        }
-      }
-    }
-
-    return session?.files || [];
-  };
-
-  result = await getUnfilteredList();
-  result = result.filter(file => 
-    file.name !== 'run_android_build.sh' &&
-    file.name !== 'sitecustomize.py' &&
-    !file.path.endsWith('/sitecustomize.py') &&
-    !file.path.includes('.vlab_tmp') &&
-    !file.path.includes('.tmp') &&
-    !file.path.includes('/build/') &&
-    !file.path.includes('/.gradle/') &&
-    !file.path.includes('/intermediates/') &&
-    !file.path.includes('/generated/')
-  );
-  
-  let finalTree = filterDotnetFiles(result, session);
-
-  const labId = (session?.labId || "").toLowerCase();
-  const labType = (session?.labType || "").toLowerCase();
-  const isDotnet = labType === "dotnet" || labId === "dotnet-lab" || labId.includes("dotnet");
-  const isPython = labType === "python" || labId === "python-lab" || labId.includes("python");
-
-
-  // 2. If workspace is empty or container not ready yet, load starter files directly from S3!
-  // For .NET lab: always ensure fresh starter files from S3 if session is new or files not yet populated.
-  // Python lab starts 100% clean and fresh with 0 files (no starter files).
-  if (!isPython && (finalTree.length === 0 || (isDotnet && (!session?.files || session.files.length === 0)))) {
-    const s3StarterFiles = await fetchStarterFilesFromS3(session);
-    if (s3StarterFiles && s3StarterFiles.length > 0) {
-      console.log(`[listFiles] Populating workspace from S3 starter template (${s3StarterFiles.length} files) for session ${sessionId}`);
-      const filteredS3 = filterDotnetFiles(
-        s3StarterFiles.filter(file =>
-          file.name !== 'run_android_build.sh' &&
-          !file.path.includes('.vlab_tmp') &&
-          !file.path.includes('.tmp') &&
-          !file.path.includes('/build/') &&
-          !file.path.includes('/.gradle/') &&
-          !file.path.includes('/intermediates/') &&
-          !file.path.includes('/generated/')
-        ),
-        session
-      );
-      if (filteredS3.length > 0) {
-        finalTree = filteredS3.map(cloneFileRecord);
-        await updateSession(sessionId, { files: finalTree }).catch(e => {
-          console.warn(`[listFiles] Failed to cache S3 starter files in DB: ${e.message}`);
-        });
-
-        // Also sync fresh files to local workspace root on disk, overwriting any previous disk leftovers
-        if (!session?.taskArn) {
-          try {
-            const root = getLocalWorkspaceRoot();
-            if (fs.existsSync(root)) {
-              for (const f of finalTree) {
-                const cleanRel = f.path.replace(/^\/workspace\//, "").replace(/^\/+/, "");
-                const localFilePath = path.join(root, cleanRel);
-                fs.mkdirSync(path.dirname(localFilePath), { recursive: true });
-                if (typeof f.content === "string") {
-                  fs.writeFileSync(localFilePath, f.content, "utf8");
-                }
-              }
-            }
-          } catch (syncErr) {
-            console.warn("[listFiles] Failed to sync S3 starter files to local disk:", syncErr.message);
-          }
-        }
-      }
-    }
-  }
-
-  // 3. If still empty, load default starter files (not for Python lab)
-  if (!isPython && finalTree.length === 0 && session?.labId) {
-    const defaultStarters = userWorkspaceService.getDefaultStarterFiles(session.labId);
-    if (defaultStarters && defaultStarters.length > 0) {
-      console.log(`[listFiles] Providing default starter files (${defaultStarters.length}) for lab ${session.labId}`);
-      finalTree = defaultStarters;
-      await updateSession(sessionId, { files: defaultStarters }).catch(() => {});
-      if (session?.userId) {
-        for (const f of defaultStarters) {
-          userWorkspaceService.saveUserWorkspaceFile(session.userId, session.labId, f).catch(() => {});
-        }
-      }
-    }
-  }
-
-  if (finalTree.length > 0) {
-    console.log(`[listFiles] Caching complete workspace tree (${finalTree.length} files) for session: ${sessionId}`);
-    workspaceIndexCache.set(sessionId, finalTree);
-    finalTree.forEach(file => {
-      if (file.path && file.content !== undefined) {
-        const cacheKey = getCacheKey(sessionId, file.path);
-        fileContentCache.set(cacheKey, file);
-      }
+      if (typeof content === "string" && content.length < 100000) return { ...rest, content };
+      return rest;
     });
-  }
-  return finalTree;
+    // Saved content the container does not have yet stays visible (never silently dropped).
+    const listed = new Set(merged.map((f) => f.path));
+    for (const entry of prev) {
+      if (entry.syncPending && !listed.has(entry.path)) merged.push(entry);
+    }
+    try {
+      return await writeSessionFiles(sessionId, merged, { filesIndexed: true });
+    } catch (e) {
+      console.warn(`[listFiles] Failed to update session files cache: ${e.message}`);
+      return merged;
+    }
+  });
 };
 
-export const getFile = async (sessionId, filePath) => {
-  const cacheKey = getCacheKey(sessionId, filePath);
-  // Phase 4: Fast in-memory cache return (< 50 ms)
-  if (fileContentCache.has(cacheKey)) {
-    return fileContentCache.get(cacheKey);
+const syncStartersToLocalDisk = (files) => {
+  try {
+    const root = getLocalWorkspaceRoot();
+    if (!fs.existsSync(root)) return;
+    for (const f of files) {
+      const localFilePath = getLocalFilePath(f.path);
+      if (fs.existsSync(localFilePath)) continue; // never overwrite an existing local file
+      fs.mkdirSync(path.dirname(localFilePath), { recursive: true });
+      if (typeof f.content === "string") fs.writeFileSync(localFilePath, f.content, "utf8");
+    }
+  } catch (syncErr) {
+    console.warn("[listFiles] Failed to sync S3 starter files to local disk:", syncErr.message);
   }
+};
 
+/**
+ * Workspace tree for a session.
+ *  - READY container: cached tree once indexed (refresh=true re-lists the container).
+ *  - Not READY yet:   the S3 starter template (in-memory cache) overlaid with files the student
+ *                     already saved. Never touches the container while the bootstrap runs.
+ *  - No container (local runs): local disk scan, else S3 starters.
+ * Throws WORKSPACE_LIST_FAILED / STARTER_FETCH_FAILED on real failures.
+ */
+export const listFiles = async (sessionId, options = {}) => {
+  const refresh = Boolean(options?.refresh);
   const session = await getSession(sessionId);
-  if (session && !session.dotnetSubtype) {
-    try {
-      const dbSess = await labSessionRepository.getSessionById(sessionId);
-      if (dbSess?.Subtype) {
-        session.dotnetSubtype = dbSess.Subtype;
+  if (!session) return [];
+  await hydrateSubtype(session, sessionId);
+  const { isDotnet } = labFlags(session);
+  const cached = Array.isArray(session.files) ? session.files : [];
+  const savedEntries = cached.filter(isUserSaved);
+
+  let tree;
+  if (canUseContainerWorkspace(session)) {
+    tree = session.filesIndexed && !refresh ? cached : await listFromContainer(sessionId, session);
+  } else if (session.taskArn) {
+    // Container exists but the workspace is still bootstrapping (or not up yet).
+    const starters = getStarterAssetKey(session) ? await fetchStarterFilesFromS3(session) : [];
+    tree = overlaySaved(starters, savedEntries);
+  } else {
+    // No ECS task: local development runner.
+    tree = [];
+    if (!isDotnet) {
+      try {
+        tree = scanLocalFiles(getLocalWorkspaceRoot());
+      } catch (err) {
+        console.error("[listFiles] Local scan error:", err.message);
       }
-    } catch (_) {}
+    }
+    if (tree.length === 0) {
+      const starters = await fetchStarterFilesFromS3(session);
+      if (starters.length) syncStartersToLocalDisk(starters);
+      tree = starters;
+    }
+    tree = overlaySaved(tree, savedEntries);
   }
 
-  // Prefer session content cache for instant opens (avoids hanging on unreachable container HTTP)
-  const cached = session?.files?.find((f) => f.path === filePath);
-  const suspiciousEmptyXml =
-    typeof cached?.content === "string" &&
-    cached.content.trim() === "" &&
-    /\/res\/.+\.xml$/i.test(filePath || "");
-  if (cached && typeof cached.content === "string" && !suspiciousEmptyXml) {
+  return filterDotnetFiles(tree.filter(HIDDEN_PATH_FILTER), session);
+};
+
+const readStarterFile = async (session, filePath) => {
+  try {
+    const starters = await fetchStarterFilesFromS3(session);
+    return starters.find((f) => f.path === filePath) || null;
+  } catch (err) {
+    console.warn("[getFile] Starter lookup failed:", err.message);
+    return null;
+  }
+};
+
+/** Content of one file. Cached/saved content first, then the READY container, then S3 starters. */
+export const getFile = async (sessionId, filePath) => {
+  const session = await getSession(sessionId);
+  if (!session) return null;
+  await hydrateSubtype(session, sessionId);
+
+  const cached = session.files?.find((f) => f.path === filePath);
+  if (hasUsableCachedContent(cached, filePath)) {
     return {
       name: cached.name || filePath.split("/").pop(),
       path: filePath,
@@ -533,238 +619,237 @@ export const getFile = async (sessionId, filePath) => {
     };
   }
 
-  if (session?.status === "running") {
+  if (canUseContainerWorkspace(session)) {
     try {
       const content = await getFileContentFromContainer(session, filePath);
-      if (content !== null) {
-        const name = filePath.split("/").pop();
-        const language = detectLanguageFromPath(filePath);
-        const record = {
-          name,
-          path: filePath,
-          type: "file",
-          content,
-          language,
-        };
-        fileContentCache.set(cacheKey, record);
-        await cacheFileContent(sessionId, record).catch(() => {});
-        return record;
+      if (content !== null && content !== undefined) {
+        return await cacheFileContent(sessionId, { path: filePath, content }, { expectedRev: cached?.rev ?? 0 });
       }
     } catch (err) {
       console.warn("[getFile] Failed to read container file content:", err.message);
     }
   }
 
-  // Direct S3 starter file content fallback
-  const s3Files = await fetchStarterFilesFromS3(session);
-  const foundInS3 = s3Files.find((f) => f.path === filePath);
-  if (foundInS3) {
-    fileContentCache.set(cacheKey, foundInS3);
-    await cacheFileContent(sessionId, foundInS3).catch(() => {});
-    return foundInS3;
+  if (!isWorkspaceReady(session) || !session.taskArn) {
+    const starter = await readStarterFile(session, filePath);
+    if (starter) return starter;
   }
 
   const files = await listFilesShared(sessionId).catch(() => []);
   return files.find((f) => f.path === filePath) || null;
 };
 
-export const cacheFileContent = async (sessionId, fileData) => {
-  const session = await getSession(sessionId);
-  if (!session) return;
+/**
+ * Read-through cache fill for content read from the container. Never overwrites content that was
+ * saved after the read started (expectedRev) and never writes to long-term storage: a read must
+ * not be able to replace newer student code. Returns the authoritative record.
+ */
+export const cacheFileContent = async (sessionId, fileData, { expectedRev = 0 } = {}) => {
+  const filePath = fileData.path;
   const record = {
-    name: fileData.name || fileData.path.split("/").pop(),
-    path: fileData.path,
+    name: fileData.name || filePath.split("/").pop(),
+    path: filePath,
     type: "file",
     content: fileData.content ?? "",
-    language: fileData.language || detectLanguageFromPath(fileData.path),
+    language: fileData.language || detectLanguageFromPath(filePath),
   };
-  const files = session.files ? [...session.files] : [];
-  const index = files.findIndex((f) => f.path === fileData.path);
-  if (index >= 0) files[index] = { ...files[index], ...record };
-  else files.push(record);
-  await updateSession(sessionId, { files });
-  const labId = (session?.labId || "").toLowerCase();
-  const labType = (session?.labType || "").toLowerCase();
-  const isDotnet = labType === "dotnet" || labId === "dotnet-lab" || labId.includes("dotnet");
-
-  // Do not persist .NET lab files to long-term MySQL storage
-  if (!isDotnet && session?.userId && session?.labId) {
-    userWorkspaceService.saveUserWorkspaceFile(session.userId, session.labId, record).catch(() => {});
-  }
-};
-
-export const upsertFile = async (sessionId, fileData) => {
-  const session = await getSession(sessionId);
-  
-  const record = {
-    name: fileData.name || fileData.path.split("/").pop(),
-    path: fileData.path,
-    type: "file",
-    content: fileData.content ?? "",
-    language: fileData.language || "python",
-  };
-
-  const cacheKey = getCacheKey(sessionId, fileData.path);
-  fileContentCache.set(cacheKey, record);
-
-  const labId = (session?.labId || "").toLowerCase();
-  const labType = (session?.labType || "").toLowerCase();
-  const isDotnet = labType === "dotnet" || labId === "dotnet-lab" || labId.includes("dotnet");
-
-  // Persist file into persistent database for non-dotnet labs
-  if (!isDotnet && session?.userId && session?.labId) {
-    userWorkspaceService.saveUserWorkspaceFile(session.userId, session.labId, record).catch(err => {
-      console.warn("[upsertFile] Failed to persist file to MySQL:", err.message);
-    });
-  }
-
-  // Update session.files synchronously so subsequent listFiles requests always include this file
-  const currentFiles = session?.files ? [...session.files] : [];
-  const index = currentFiles.findIndex((f) => f.path === fileData.path);
-  if (index >= 0) {
-    currentFiles[index] = { ...currentFiles[index], ...record };
-  } else {
-    currentFiles.push(record);
-  }
-
-  // Update in-memory workspace index cache and session repository
-  workspaceIndexCache.set(sessionId, currentFiles);
-  await updateSession(sessionId, { files: currentFiles }).catch(() => {});
-
-  if (session?.status === "running") {
-    try {
-      await saveToContainer(session, { path: fileData.path, content: fileData.content ?? "" });
-    } catch (err) {
-      console.warn("[upsertFile] Failed to save to container:", err.message);
+  return withSessionLock(sessionId, async () => {
+    const session = await getSession(sessionId);
+    if (!session) return record;
+    const files = Array.isArray(session.files) ? [...session.files] : [];
+    const index = files.findIndex((f) => f.path === filePath);
+    const current = index >= 0 ? files[index] : null;
+    if (current && ((current.rev ?? 0) !== expectedRev || current.syncPending)) {
+      // A save landed while we were reading: the saved content wins.
+      if (typeof current.content === "string") return { ...record, content: current.content, language: current.language || record.language };
+      return record;
     }
-  }
-
-  return record;
+    if (index >= 0) files[index] = { ...current, ...record };
+    else files.push(record);
+    // A cache fill is optional: if it does not fit, the content is simply not cached.
+    await writeSessionFiles(sessionId, files).catch((e) => console.warn(`[cacheFileContent] ${e.message}`));
+    return record;
+  });
 };
 
-export const deleteFile = async (sessionId, filePath) => {
-  const cacheKey = getCacheKey(sessionId, filePath);
-  fileContentCache.delete(cacheKey);
-
-  const session = await getSession(sessionId);
-  if (session?.userId && session?.labId) {
-    userWorkspaceService.deleteUserWorkspaceFile(session.userId, session.labId, filePath).catch(err => {
-      console.warn("[deleteFile] Failed to delete from persistent storage:", err.message);
-    });
-  }
-
-  const currentFiles = session?.files ? session.files.filter((f) => f.path !== filePath) : [];
-  workspaceIndexCache.set(sessionId, currentFiles);
-  await updateSession(sessionId, { files: currentFiles }).catch(() => {});
-
-  if (session?.status === "running") {
-    try {
-      await deleteFromContainer(session, filePath);
-    } catch (err) {
-      console.warn("[deleteFile] Failed to delete from container:", err.message);
-    }
-  }
+// MySQL user_lab_workspaces writes are queued per (user, lab, path) so an older save can never
+// complete after a newer one.
+const mysqlQueues = new Map();
+const queueMysql = (key, task) => {
+  const previous = mysqlQueues.get(key) || Promise.resolve();
+  const next = previous.catch(() => {}).then(task);
+  const tail = next.catch((err) => console.warn("[fileRepository] workspace persistence failed:", err?.message));
+  mysqlQueues.set(key, tail);
+  tail.then(() => { if (mysqlQueues.get(key) === tail) mysqlQueues.delete(key); });
+  return next;
+};
+const persistUserFile = (session, record) => {
+  if (labFlags(session).isDotnet || !session?.userId || !session?.labId) return;
+  const key = `${session.userId}:${String(session.labId).toLowerCase()}:${record.path}`;
+  queueMysql(key, () => userWorkspaceService.saveUserWorkspaceFile(session.userId, session.labId, record));
 };
 
-export const renameFile = async (sessionId, oldPath, newPath) => {
-  const session = await getSession(sessionId);
-  const newName = newPath.split("/").pop();
-  const prefix = oldPath.endsWith("/") ? oldPath : `${oldPath}/`;
+/**
+ * Save one file. Order: container (when the workspace is READY) -> session store -> MySQL (queued).
+ * Throws when the content could not be stored; throws SAVE_SYNC_FAILED (content kept in the session
+ * store with syncPending) when the container could not be updated, so the client keeps it dirty.
+ */
+export const upsertFile = async (sessionId, fileData) =>
+  withSessionLock(sessionId, async () => {
+    const t0 = Date.now();
+    const session = await getSession(sessionId);
+    if (!session) throw errorWithCode("Session not found", "SESSION_NOT_FOUND");
 
-  // 1. In-memory file content cache update
-  const oldCacheKey = getCacheKey(sessionId, oldPath);
-  if (fileContentCache.has(oldCacheKey)) {
-    const existing = fileContentCache.get(oldCacheKey);
-    fileContentCache.delete(oldCacheKey);
-    fileContentCache.set(getCacheKey(sessionId, newPath), {
-      ...existing,
-      path: newPath,
-      name: newName,
-      language: detectLanguageFromPath(newPath),
-    });
-  }
-  for (const key of Array.from(fileContentCache.keys())) {
-    const sessionPrefix = `${sessionId}:`;
-    if (key.startsWith(sessionPrefix)) {
-      const p = key.slice(sessionPrefix.length);
-      if (p.startsWith(prefix)) {
-        const nextSubPath = newPath + p.slice(oldPath.length);
-        const existing = fileContentCache.get(key);
-        fileContentCache.delete(key);
-        fileContentCache.set(getCacheKey(sessionId, nextSubPath), {
-          ...existing,
-          path: nextSubPath,
-          name: nextSubPath.split("/").pop(),
-          language: detectLanguageFromPath(nextSubPath),
-        });
+    const files = Array.isArray(session.files) ? [...session.files] : [];
+    const index = files.findIndex((f) => f.path === fileData.path);
+    const prev = index >= 0 ? files[index] : null;
+    const content = fileData.content ?? "";
+    const record = {
+      ...(prev || {}),
+      name: fileData.name || fileData.path.split("/").pop(),
+      path: fileData.path,
+      type: "file",
+      content,
+      language: fileData.language || prev?.language || detectLanguageFromPath(fileData.path),
+      savedAt: Date.now(),
+      rev: (prev?.rev ?? 0) + 1,
+      syncPending: Boolean(session.taskArn),
+    };
+
+    if (index >= 0) files[index] = record;
+    else files.push(record);
+
+    const live = canUseContainerWorkspace(session);
+    // Before the workspace is ready the session store is the only copy: refuse up front (nothing
+    // written anywhere) if it cannot hold it.
+    if (!live) fitFilesToBudget(files, { keepPath: fileData.path });
+
+    let syncError = null;
+    if (live) {
+      try {
+        await saveToContainer(session, { path: fileData.path, content });
+        record.syncPending = false;
+      } catch (err) {
+        syncError = err;
+        console.warn("[upsertFile] Failed to save to container:", err.message);
       }
     }
-  }
 
-  // 2. Persistent storage for user in MySQL
-  if (session?.userId && session?.labId) {
-    userWorkspaceService.renameUserWorkspaceFile(session.userId, session.labId, oldPath, newPath).catch((err) => {
-      console.warn("[renameFile] Failed to persist rename to MySQL:", err.message);
-    });
-  }
+    await writeSessionFiles(sessionId, files, {}, { keepPath: fileData.path });
+    persistUserFile(session, record);
+    console.log(`[upsertFile] [TIMING] ${sessionId} ${fileData.path} rev=${record.rev} container=${record.syncPending ? "pending" : "ok"} ${Date.now() - t0} ms`);
 
-  // 3. Update session.files and in-memory workspaceIndexCache
-  let currentFiles = session?.files && session.files.length > 0
-    ? [...session.files]
-    : (workspaceIndexCache.get(sessionId) ? [...workspaceIndexCache.get(sessionId)] : []);
-
-  const updatedFiles = currentFiles.map((f) => {
-    if (f.path === oldPath) {
-      return {
-        ...f,
-        path: newPath,
-        name: newName,
-        language: detectLanguageFromPath(newPath),
-      };
+    if (syncError) {
+      throw errorWithCode(
+        `Saved, but the lab workspace could not be updated (${syncError.message}). It will be retried.`,
+        "SAVE_SYNC_FAILED",
+      );
     }
-    if (f.path.startsWith(prefix)) {
-      const nextPath = newPath + f.path.slice(oldPath.length);
-      return {
-        ...f,
-        path: nextPath,
-        name: nextPath.split("/").pop(),
-        language: detectLanguageFromPath(nextPath),
-      };
-    }
-    return f;
+    return record;
   });
 
-  workspaceIndexCache.set(sessionId, updatedFiles);
-  await updateSession(sessionId, { files: updatedFiles }).catch((e) => {
-    console.warn("[renameFile] Failed to update session in DB:", e.message);
-  });
-
-  // 4. Local workspace disk rename (for local runner/testing)
-  if (!session?.taskArn) {
+/**
+ * Push files saved before the workspace was READY (syncPending) into the container.
+ * Called by the bootstrap after the starter archive is extracted. Returns the updated list.
+ */
+export const replayPendingSaves = async (session, files) => {
+  const result = [];
+  for (const entry of files || []) {
+    if (!entry?.syncPending || typeof entry.content !== "string") {
+      result.push(entry);
+      continue;
+    }
     try {
-      const localFrom = getLocalFilePath(oldPath);
-      const localTo = getLocalFilePath(newPath);
-      if (fs.existsSync(localFrom)) {
-        fs.mkdirSync(path.dirname(localTo), { recursive: true });
-        fs.renameSync(localFrom, localTo);
+      await saveToContainer(session, { path: entry.path, content: entry.content });
+      result.push({ ...entry, syncPending: false });
+    } catch (err) {
+      console.warn(`[replayPendingSaves] ${session.sessionId} ${entry.path}: ${err.message}`);
+      result.push(entry);
+    }
+  }
+  return result;
+};
+
+/**
+ * Before a build: make sure every save the store holds is also in the container. Returns the
+ * paths that are still not synced (the caller must not build stale code then).
+ */
+export const syncPendingSavesToContainer = async (sessionId) =>
+  withSessionLock(sessionId, async () => {
+    const session = await getSession(sessionId);
+    if (!session) throw errorWithCode("Session not found", "SESSION_NOT_FOUND");
+    const files = Array.isArray(session.files) ? session.files : [];
+    if (!files.some((f) => f?.syncPending)) return { synced: 0, pending: [] };
+    const updated = await replayPendingSaves(session, files);
+    const synced = files.filter((f) => f?.syncPending).length - updated.filter((f) => f?.syncPending).length;
+    await writeSessionFiles(sessionId, updated);
+    return { synced, pending: updated.filter((f) => f?.syncPending).map((f) => f.path) };
+  });
+
+export const deleteFile = async (sessionId, filePath) =>
+  withSessionLock(sessionId, async () => {
+    const session = await getSession(sessionId);
+    if (session?.userId && session?.labId) {
+      userWorkspaceService.deleteUserWorkspaceFile(session.userId, session.labId, filePath).catch((err) => {
+        console.warn("[deleteFile] Failed to delete from persistent storage:", err.message);
+      });
+    }
+    const currentFiles = (session?.files || []).filter((f) => f.path !== filePath && !f.path.startsWith(`${filePath}/`));
+    await writeSessionFiles(sessionId, currentFiles).catch((e) => console.warn(`[deleteFile] ${e.message}`));
+    if (canUseContainerWorkspace(session)) {
+      try {
+        await deleteFromContainer(session, filePath);
+      } catch (err) {
+        console.warn("[deleteFile] Failed to delete from container:", err.message);
       }
-    } catch (e) {
-      console.warn("[renameFile] Local disk rename error:", e.message);
     }
-  }
+  });
 
-  // 5. Container rename
-  if (session?.status === "running") {
-    try {
+export const renameFile = async (sessionId, oldPath, newPath) =>
+  withSessionLock(sessionId, async () => {
+    const session = await getSession(sessionId);
+    const newName = newPath.split("/").pop();
+    const prefix = oldPath.endsWith("/") ? oldPath : `${oldPath}/`;
+
+    if (session?.userId && session?.labId) {
+      userWorkspaceService.renameUserWorkspaceFile(session.userId, session.labId, oldPath, newPath).catch((err) => {
+        console.warn("[renameFile] Failed to persist rename to MySQL:", err.message);
+      });
+    }
+
+    const updatedFiles = (session?.files || []).map((f) => {
+      if (f.path === oldPath) {
+        return { ...f, path: newPath, name: newName, language: detectLanguageFromPath(newPath) };
+      }
+      if (f.path.startsWith(prefix)) {
+        const nextPath = newPath + f.path.slice(oldPath.length);
+        return { ...f, path: nextPath, name: nextPath.split("/").pop(), language: detectLanguageFromPath(nextPath) };
+      }
+      return f;
+    });
+
+    if (!session?.taskArn) {
+      try {
+        const localFrom = getLocalFilePath(oldPath);
+        const localTo = getLocalFilePath(newPath);
+        if (fs.existsSync(localFrom)) {
+          fs.mkdirSync(path.dirname(localTo), { recursive: true });
+          fs.renameSync(localFrom, localTo);
+        }
+      } catch (e) {
+        console.warn("[renameFile] Local disk rename error:", e.message);
+      }
+    }
+
+    if (canUseContainerWorkspace(session)) {
       await renameInContainer(session, oldPath, newPath);
-    } catch (err) {
-      console.warn("[renameFile] Failed to rename in container:", err.message);
-      throw err;
     }
-  }
 
-  return updatedFiles;
-};
+    await writeSessionFiles(sessionId, updatedFiles).catch((e) => {
+      console.warn("[renameFile] Failed to update session in DB:", e.message);
+    });
+    return updatedFiles;
+  });
 
 export const clearDiskWorkspace = () => {
   try {
@@ -789,16 +874,9 @@ export const clearDiskWorkspace = () => {
   }
 };
 
+// Existing retention policy (unchanged): stopping a lab discards its workspace so the next
+// session starts from the starter template.
 export const clearSessionFiles = (sessionId, session = null) => {
-  if (sessionId) {
-    workspaceIndexCache.delete(sessionId);
-    for (const key of fileContentCache.keys()) {
-      if (key.startsWith(`${sessionId}:`)) {
-        fileContentCache.delete(key);
-      }
-    }
-  }
-
   // Clear disk workspace files so modified files do not persist between sessions
   clearDiskWorkspace();
 
@@ -809,4 +887,3 @@ export const clearSessionFiles = (sessionId, session = null) => {
     userWorkspaceService.clearUserWorkspace(userId, labId).catch(() => {});
   }
 };
-

@@ -25,6 +25,20 @@ export function authMiddleware(req, res, next) {
 }
 
 /**
+ * Owner-only routes (lab management). This backend also signs TENANT_ADMIN tokens (university
+ * admins log in here), and authMiddleware only verifies the signature, so writes must check
+ * that the caller is a platform owner: the signed ownerId claim, and not a tenant-admin role.
+ * Use after authMiddleware.
+ */
+export function requireOwner(req, res, next) {
+  const role = String(req.auth?.role || "").toUpperCase();
+  if (!req.auth?.ownerId || role === "TENANT_ADMIN" || role === "STUDENT") {
+    return res.status(403).json({ success: false, code: "OWNER_ONLY", message: "Only the platform owner can manage labs." });
+  }
+  next();
+}
+
+/**
  * Service-to-Service internal token authentication middleware.
  */
 export function internalServiceAuthMiddleware(req, res, next) {

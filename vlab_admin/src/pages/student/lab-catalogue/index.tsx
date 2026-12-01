@@ -1,4 +1,6 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { LabDetailsModal } from '@/components/lab-details/lab-details-modal';
+import { Button } from '@/components/ui/button';
 import { Header } from '@/components/layout/header';
 import { Main } from '@/components/layout/main';
 import { useLabStore } from '@/stores/labStore';
@@ -10,6 +12,7 @@ import { useNavigate } from '@tanstack/react-router';
 export default function LabCatalogue() {
   const { labs, isLoading, error, loadLabs } = useLabStore();
   const navigate = useNavigate();
+  const [detailsLab, setDetailsLab] = useState<(typeof labs)[number] | null>(null);
 
   useEffect(() => {
     loadLabs();
@@ -143,6 +146,7 @@ export default function LabCatalogue() {
                           lab={lab}
                           isPopular={isPopular}
                           onPurchaseCredit={handlePurchaseCredit}
+                          onDetails={() => setDetailsLab(lab)}
                         />
                       );
                     })}
@@ -162,6 +166,20 @@ export default function LabCatalogue() {
         </div>
       </Main>
 
+      <LabDetailsModal
+        labId={detailsLab ? getLabId(detailsLab) || null : null}
+        title={detailsLab?.title || detailsLab?.name || 'Lab'}
+        subtitle={detailsLab?.subtitle || undefined}
+        open={Boolean(detailsLab)}
+        onOpenChange={(open) => !open && setDetailsLab(null)}
+        actions={
+          detailsLab ? (
+            <Button type="button" onClick={() => { const lab = detailsLab; setDetailsLab(null); handlePurchaseCredit(lab); }}>
+              Purchase Tokens
+            </Button>
+          ) : null
+        }
+      />
     </>
   );
 }

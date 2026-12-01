@@ -21,6 +21,7 @@ const awsConsoleCatalogLabs = () =>
       }))
     : [];
 import requirePermission from "../middleware/PermissionMiddleware.js";
+import { getLabDetails, getLabDetailFile } from "../services/labDetailsReadService.js";
 
 /**
  * Read-only Lab Consumption Handlers for VLab Platform.
@@ -67,6 +68,23 @@ export const labsGetHandler = async ({ pathParameters }) => {
     return serverError({ success: false, message: `Lab details retrieval failed: ${error.message}` });
   }
 };
+
+/**
+ * GET /labs/:labId/details — Owner-managed short description, Markdown details and supporting
+ * file list, for the Read More modal (students and tenant admins). Read-only: lab details are
+ * managed exclusively in the Owner Platform.
+ */
+export const labDetailsHandler = async ({ pathParameters, queryStringParameters }) => {
+  const fresh = ["1", "true"].includes(String(queryStringParameters?.fresh || ""));
+  const details = await getLabDetails(pathParameters?.labId, { fresh });
+  return ok({ details }, 200, { "Cache-Control": "private, no-store" });
+};
+
+/** GET /labs/:labId/details/files/:fileId[?inline=1] — one supporting file (open or download). */
+export const labDetailFileHandler = async ({ pathParameters, queryStringParameters }) =>
+  getLabDetailFile(pathParameters?.labId, pathParameters?.fileId, {
+    inline: String(queryStringParameters?.inline || "") === "1",
+  });
 
 export const subLabsHandler = async () => {
   try {

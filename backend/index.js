@@ -27,6 +27,11 @@ import { startUsageBillingWorker } from "./workers/UsageBillingWorker.js";
 import { startRuntimeStopWorker } from "./workers/RuntimeStopWorker.js";
 import { startSessionExpiryWorker } from "./workers/SessionExpiryWorker.js";
 import notificationService from "./services/NotificationService.js";
+import { createMvcPreviewProxy } from "./mvcPreviewProxy.js";
+import { mvcRuntime, noteMvcPreviewFailure, tunnelFetch } from "./services/mvc/index.js";
+import { getSession } from "./services/sessionRepository.js";
+import { getContainerHost } from "./lib/labTools.js";
+import { PLATFORM_DOMAINS } from "./lib/platformDomain.js";
 
 // Wire NotificationService to Socket.IO for real-time client events
 notificationService.onNotification((event, payload) => {
@@ -37,6 +42,38 @@ notificationService.onNotification((event, payload) => {
 
 const app = express();
 const httpServer = createServer(app);
+
+// MVC application preview: first in the chain, so cors/helmet/body parsers/multer never touch
+// the student application's requests (form posts and uploads stream through unchanged).
+const previewFrameAncestors = (() => {
+  const origins = new Set();
+  try { origins.add(new URL(ENV.frontendUrl).origin); } catch { /* not a URL */ }
+  for (const apex of PLATFORM_DOMAINS) {
+    origins.add(`https://${apex}`);
+    origins.add(`https://*.${apex}`);
+  }
+  if (ENV.nodeEnv !== "production") {
+    origins.add("http://localhost:*");
+    origins.add("http://127.0.0.1:*");
+  }
+  return [...origins];
+})();
+const mvcPreviewProxy = createMvcPreviewProxy({
+  getSession,
+  getHost: getContainerHost,
+  getTarget: (session) => mvcRuntime.previewTarget(session),
+  tunnelFetch,
+  onUpstreamFailure: (sessionId) => { noteMvcPreviewFailure(sessionId, getSession); },
+  sandbox: process.env.MVC_PREVIEW_SANDBOX !== "false",
+  frameAncestors: previewFrameAncestors,
+});
+app.use(mvcPreviewProxy.middleware);
+httpServer.on("upgrade", (req, socket, head) => {
+  mvcPreviewProxy.handleUpgrade(req, socket, head).catch((err) => {
+    console.error("[mvcPreviewProxy upgrade]", err.message);
+    socket.destroy();
+  });
+});
 
 // Verify DB on startup
 verifyDbConnection();

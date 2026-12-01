@@ -1,9 +1,50 @@
+import http from "node:http";
 import { getContainerPort, getContainerHost } from "../lib/labTools.js";
 import { ENV } from "../config/env.js";
 import { PYTHON_PLOT_HOOK_CODE } from "../lib/pythonPlotHook.js";
 import { cleanDotnetOutput } from "./executeCommandService.js";
 
-const EXECUTION_TIMEOUT_MS = ENV.executeCommandTimeout || 120000;
+// POST JSON over plain http. Node's global fetch (undici) cuts responses after 300 s
+// (headersTimeout/bodyTimeout), shorter than the run budget; http.request has no such limit,
+// so `signal` (the run budget) is the only timeout.
+const postJsonNoIdleLimit = (url, headers, payload, signal) =>
+  new Promise((resolve, reject) => {
+    const body = Buffer.from(JSON.stringify(payload));
+    const req = http.request(url, {
+      method: "POST",
+      headers: { ...headers, "Content-Length": body.length },
+      signal,
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        resolve({
+          ok: res.statusCode >= 200 && res.statusCode < 300,
+          status: res.statusCode,
+          text: async () => text,
+          json: async () => JSON.parse(text),
+        });
+      });
+      res.on("error", reject);
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+
+// Container execution limit (what the student gets) and how long the backend waits for it.
+export const getRunTimeouts = () => {
+  const containerMs = ENV.runTimeoutMs || ENV.executeCommandTimeout || 360000;
+  return { containerMs, backendMs: containerMs + (ENV.runHttpGraceMs ?? 30000) };
+};
+
+// Failures while CONNECTING mean the program never started, so another transport (SSM) may run
+// it. Anything after that (reset mid-run) must not be retried: it would run the program twice.
+const CONNECT_PHASE_CODES = new Set(["ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"]);
+const isConnectPhaseError = (err) => {
+  const code = err?.cause?.code || err?.code;
+  return CONNECT_PHASE_CODES.has(code) || /ECONNREFUSED/.test(err?.message || "");
+};
 
 /**
  * Maps system/network error messages to standardized structured errors.
@@ -71,8 +112,9 @@ export const executeCode = async (session, payload, options = {}) => {
   }
 
   // 4. Send request to the container via the private network
+  const { containerMs, backendMs } = getRunTimeouts();
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), EXECUTION_TIMEOUT_MS);
+  const timeoutId = setTimeout(() => controller.abort(), backendMs);
 
   try {
     const headers = {
@@ -91,21 +133,16 @@ export const executeCode = async (session, payload, options = {}) => {
       execContent = pythonHookInline + execContent;
     }
 
-    const response = await fetch(`${baseUrl}${endpoint}`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        path: payload.path,
-        content: execContent,
-        language: payload.language,
-        stdin: payload.stdin || "",
-        labType: payload.labType,
-        sessionId: session.sessionId,
-        timeout: 360000,
-        timeoutMs: 360000,
-      }),
-      signal: controller.signal,
-    });
+    const response = await postJsonNoIdleLimit(`${baseUrl}${endpoint}`, headers, {
+      path: payload.path,
+      content: execContent,
+      language: payload.language,
+      stdin: payload.stdin || "",
+      labType: payload.labType,
+      sessionId: session.sessionId,
+      timeout: containerMs,
+      timeoutMs: containerMs,
+    }, controller.signal);
 
     clearTimeout(timeoutId);
 
@@ -137,7 +174,7 @@ export const executeCode = async (session, payload, options = {}) => {
     if (data.output && data.output.includes("BUILD_STARTED")) {
       console.log(`[ExecutionService] Android background build started for session ${session.sessionId}. Starting polling loop...`);
       const startTime = Date.now();
-      const timeoutMs = 360000; // 6 minutes
+      const timeoutMs = containerMs;
       let completed = false;
       let exitCode = 1;
       let output = "";
@@ -190,9 +227,11 @@ export const executeCode = async (session, payload, options = {}) => {
         status: completed && exitCode === 0 ? "COMPLETED" : "FAILED",
         runId,
         output: output,
-        error: completed ? (exitCode === 0 ? null : `Build failed with exit code ${exitCode}`) : "Build timed out after 6 minutes",
+        error: completed ? (exitCode === 0 ? null : `Build failed with exit code ${exitCode}`) : `Build did not finish within ${Math.round(timeoutMs / 1000)} s`,
         syntaxError: "",
         runtimeError: completed && exitCode !== 0 ? `exit code ${exitCode}` : "",
+        exitCode: completed ? exitCode : null,
+        timedOut: !completed,
       };
     }
 
@@ -210,28 +249,56 @@ export const executeCode = async (session, payload, options = {}) => {
     const cleanSyntaxErr = data.syntaxError ? cleanDotnetOutput(data.syntaxError) : "";
     const cleanRuntimeErr = data.runtimeError ? cleanDotnetOutput(data.runtimeError) : "";
 
+    const timedOut = Boolean(data.timedOut || data.timed_out || data.timeout === true);
+    const rawExit = data.exitCode ?? data.exit_code ?? data.returncode;
+    const exitCode = Number.isInteger(rawExit) ? rawExit : (data.success !== false ? 0 : null);
     return {
-      success: data.success !== false,
-      status: data.success !== false ? "COMPLETED" : "FAILED",
+      success: data.success !== false && !timedOut,
+      status: timedOut ? "TIMEOUT" : data.success !== false ? "COMPLETED" : "FAILED",
       runId,
       output: cleanOutput,
       plotHtml,
-      error: cleanErr || null,
+      error: cleanErr || (timedOut ? `Execution did not finish within ${Math.round(containerMs / 1000)} s` : null),
       syntaxError: cleanSyntaxErr,
       runtimeError: cleanRuntimeErr,
+      stderr: typeof data.stderr === "string" ? cleanDotnetOutput(data.stderr) : undefined,
+      exitCode,
+      timedOut,
     };
 
   } catch (err) {
     clearTimeout(timeoutId);
     console.error(`[ExecutionService] Code execution failed for session ${session.sessionId}:`, err.message);
 
+    if (err?.name === "AbortError") {
+      return {
+        success: false,
+        status: "TIMEOUT",
+        runId,
+        output: "",
+        error: `Execution did not finish within ${Math.round(containerMs / 1000)} s`,
+        exitCode: null,
+        timedOut: true,
+      };
+    }
+    if (isConnectPhaseError(err)) {
+      // Nothing ran: the caller may use another transport.
+      return { success: false, status: "FAILED", runId, output: "", error: "Container unreachable", exitCode: null };
+    }
     const mappedError = mapExecutionError(err);
+    const droppedMidRun =
+      mappedError === "Container unreachable" ||
+      ["ECONNRESET", "EPIPE"].includes(err?.code || err?.cause?.code) ||
+      /socket hang up/i.test(err?.message || "");
     return {
       success: false,
       status: "FAILED",
       runId,
       output: "",
-      error: mappedError,
+      // Connection lost after the program started: report it, never re-run it elsewhere.
+      error: droppedMidRun ? `Execution interrupted: the connection to the lab container was lost (${err.message}). Run again.` : mappedError,
+      exitCode: null,
+      interrupted: true,
     };
   }
 };

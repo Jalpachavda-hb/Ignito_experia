@@ -1,11 +1,12 @@
 import { create } from 'zustand';
-import { fetchUserActiveSession, startLabSession, extendLabSession, stopLabSession, fetchLabSessionStatus, waitForLabSessionReady, LabSession } from '../services/labService';
+import { fetchUserActiveSession, startLabSession, extendLabSession, stopLabSession, fetchLabSessionStatus, waitForLabSessionReady, LabSession, type LabStatus } from '../services/labService';
 import { saveLabActivity, markLabCompleted } from '../Utils/labActivityTracker';
 import { useAuthStore } from './auth-store';
 import { useLabStore } from './labStore';
 import { useTransactionStore } from './transactionStore';
 import { useLabCreditUsageStore } from './labCreditUsageStore';
 import { useLabTokenStore } from './labTokenStore';
+import { registerLogoutCleanup } from '@/lib/client-session-cleanup';
 
 interface LabSessionStore {
   activeSession: LabSession | null;
@@ -34,6 +35,8 @@ interface LabSessionStore {
   setShowExtensionModal: (show: boolean) => void;
   setShowExpiredModal: (show: boolean) => void;
   clearSession: () => void;
+  /** The backend ended this session (tokens exhausted, idle, container gone): stop counting. */
+  markSessionEnded: (sessionId: string, status?: LabStatus) => void;
   clearStartError: () => void;
   setActiveSession: (session: LabSession | null) => void;
 }
@@ -449,6 +452,24 @@ export const useLabSessionStore = create<LabSessionStore>((set, get) => ({
 
   clearStartError: () => set({ startError: null }),
 
+  markSessionEnded: (sessionId: string, status: LabStatus = 'stopped') => {
+    if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+    if (syncInterval) { clearInterval(syncInterval); syncInterval = null; }
+    const current = get().activeSession;
+    set({
+      activeSession: current && current.sessionId === sessionId ? { ...current, status, remainingSeconds: 0 } : current,
+      remainingSeconds: 0,
+      elapsedTime: status === 'expired' ? 'Expired' : 'Ended',
+      showWarningModal: false,
+      showExtensionModal: false,
+      showExpiredModal: false,
+    });
+    // The final token balance (billing has settled the session).
+    try {
+      useLabTokenStore.getState().fetchStudentLabTokens();
+    } catch (_) {}
+  },
+
   setActiveSession: (session: LabSession | null) => {
     set({ activeSession: session });
     if (session && ['running', 'starting', 'expiring_soon', 'RUNNING', 'STARTING', 'EXPIRING_SOON'].includes(session.status)) {
@@ -459,3 +480,6 @@ export const useLabSessionStore = create<LabSessionStore>((set, get) => ({
     }
   }
 }));
+
+// Sign-out / account switch: the next student on this tab never inherits this lab session.
+registerLogoutCleanup(() => useLabSessionStore.getState().clearSession());

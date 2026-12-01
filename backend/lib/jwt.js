@@ -29,6 +29,28 @@ export const verifyAccessToken = (token) => {
   }
 };
 
+/**
+ * Token embedded in the MVC preview URL path (/lab-sessions/:id/mvc-preview/<token>/...). An
+ * iframe cannot send the student's Bearer header, and a path token keeps working when the
+ * browser blocks third-party cookies. It names one session, its owner and tenant, and is only
+ * accepted by the preview proxy (scope check).
+ */
+export const signMvcPreviewToken = ({ sessionId, userId, tenantId = null }, expiresIn = "4h") =>
+  jwt.sign({ sub: String(userId), sessionId, tenantId: tenantId || null, scope: "mvc-preview" }, ENV.jwtSecret, { expiresIn });
+
+export const verifyMvcPreviewToken = (token) => {
+  let claims;
+  try {
+    claims = jwt.verify(String(token || ""), ENV.jwtSecret);
+  } catch {
+    throw unauthorized("Invalid or expired preview link");
+  }
+  if (claims.scope !== "mvc-preview" || !claims.sessionId || !claims.sub) {
+    throw unauthorized("Invalid preview link");
+  }
+  return claims;
+};
+
 /** Short-lived token so Jupyter iframe can load via API proxy without Bearer headers. */
 export const signJupyterEmbedToken = (sessionId, userId) =>
   jwt.sign(

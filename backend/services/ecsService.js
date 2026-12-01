@@ -88,11 +88,7 @@ export const logFargateTaskMetadata = (task) => {
     const timestamp = task.createdAt ? new Date(task.createdAt).getTime() : Date.now();
 
     const cpuReserved = Number(task.cpu) || 512;
-
-    // Generate realistic/simulated Fargate task container stats
-    const seed = parseInt(taskId.slice(0, 4), 16) || 42;
-    const cpuUtilized = (5.2 + ((seed % 100) / 30) + (Math.sin(Date.now() / 10000) * 1.5));
-    const memoryUtilized = Math.max(4, Math.round((seed % 8) + (Math.cos(Date.now() / 20000) * 2)));
+    // CPU/memory utilisation is not available from DescribeTasks; it used to be invented here.
 
     const metadataLog = {
       ContainerName: container.name || "lab-runtime",
@@ -104,9 +100,7 @@ export const logFargateTaskMetadata = (task) => {
       ContainerKnownStatus: containerKnownStatus,
       LaunchType: task.launchType || "FARGATE",
       Timestamp: timestamp,
-      CpuUtilized: parseFloat(cpuUtilized.toFixed(14)),
       CpuReserved: cpuReserved,
-      MemoryUtilized: memoryUtilized,
       // Never log task.overrides: it holds SESSION_TOKEN / JUPYTER_TOKEN / VNC_PASSWORD.
       LastStatus: task.lastStatus,
       HealthStatus: task.healthStatus,

@@ -1,10 +1,10 @@
 import path from "path";
 import { ok } from "../lib/apigw.js";
-import { badRequest, notFound } from "../lib/errors.js";
+import { badRequest, notFound, HttpError } from "../lib/errors.js";
 import { authorizeLabSession } from "../lib/sessionAccess.js";
 import { toWorkspacePath } from "../lib/workspacePath.js";
+import { canUseContainerWorkspace, isWorkspaceReady, isWorkspaceSwitching } from "../lib/workspaceState.js";
 import {
-  listFiles,
   listFilesShared,
   getFile,
   upsertFile,
@@ -12,10 +12,8 @@ import {
   renameFile,
   cacheFileContent,
 } from "../services/fileRepository.js";
-import { saveToContainer, deleteFromContainer, readFromContainer, readBinaryFromContainer, renameInContainer } from "../services/containerClient.js";
+import { readFromContainer, readBinaryFromContainer } from "../services/containerClient.js";
 import { validateFile } from "../utils/validation.js";
-import { updateSession } from "../services/sessionRepository.js";
-import userWorkspaceService from "../services/UserWorkspaceService.js";
 
 const languageFromPath = (filePath) => {
   if (filePath.endsWith(".py")) return "python";
@@ -38,9 +36,36 @@ const getSessionId = (event) =>
 
 const assertSessionAccess = async (event) => {
   const sessionId = getSessionId(event);
-  const { session } = await authorizeLabSession(event.auth, sessionId);
+  const { session, dbSession } = await authorizeLabSession(event.auth, sessionId);
   if (!session) throw notFound("Session not found");
-  return { sessionId, session };
+  return { sessionId, session, dbSession };
+};
+
+// Lab sessions in these states can no longer change their workspace.
+const ENDED_DB_STATUSES = new Set(["STOPPING", "STOPPED", "EXPIRED", "COMPLETED", "FAILED", "TERMINATED"]);
+const ENDED_RUNTIME_STATUSES = new Set(["stopping", "stopped", "expired", "completed", "failed", "terminated"]);
+
+/**
+ * Workspace writes (save / upload / delete / rename) need an owned (checked by
+ * authorizeLabSession) and still-active session. The frontend disables these actions while the
+ * workspace loads; this is the server-side guard for ended, failed or expired sessions.
+ * Saves while the starter bootstrap still runs remain allowed: they are kept in the session store
+ * (syncPending) and replayed over the starter files when the bootstrap finishes.
+ */
+export const assertWorkspaceWritable = ({ session, dbSession }) => {
+  const dbStatus = String(dbSession?.Status || "").toUpperCase();
+  const runtimeStatus = String(session?.status || "").toLowerCase();
+  const bootstrap = String(session?.bootstrapState || "").toUpperCase();
+  if (bootstrap === "FAILED") {
+    throw new HttpError("The lab workspace failed to initialize. Restart the lab to change files.", 409, { code: "WORKSPACE_FAILED", retryable: false });
+  }
+  if (ENDED_DB_STATUSES.has(dbStatus) || ENDED_RUNTIME_STATUSES.has(runtimeStatus)) {
+    throw new HttpError("This lab session has ended. Start the lab again to change files.", 409, { code: "SESSION_NOT_ACTIVE", retryable: false });
+  }
+  const sessionId = session?.sessionId || dbSession?.SessionId;
+  if (sessionId && isWorkspaceSwitching(sessionId)) {
+    throw new HttpError("The .NET project is being switched. Try again when the switch has finished.", 409, { code: "WORKSPACE_SWITCHING", retryable: true });
+  }
 };
 
 const requireWorkspacePath = (filePath) => toWorkspacePath(filePath).workspacePath;
@@ -55,12 +80,14 @@ export const filesListHandler = async (event) => {
     "Expires": "0"
   };
   const { sessionId, session } = await assertSessionAccess(event);
-  const bootstrapState = String(session?.bootstrapState || (session?.taskArn ? "NOT_STARTED" : "READY")).toUpperCase();
+  const ready = isWorkspaceReady(session) || !session?.taskArn;
+  const bootstrapState = String(session?.bootstrapState || (ready ? "READY" : "NOT_STARTED")).toUpperCase();
+  const refresh = ["1", "true"].includes(String(event.queryStringParameters?.refresh || ""));
 
   // Bounded wait: the container/SSM listing can take minutes when the runtime is slow. The
   // lookup keeps running in the background (and fills the cache); the request returns in time.
   let timer;
-  const shared = listFilesShared(sessionId);
+  const shared = listFilesShared(sessionId, { refresh });
   const outcome = await Promise.race([
     shared,
     new Promise((resolve) => { timer = setTimeout(() => resolve(LIST_TIMED_OUT), FILES_LIST_TIMEOUT_MS); }),
@@ -69,10 +96,20 @@ export const filesListHandler = async (event) => {
 
   const strip = (list) => (list || []).map(({ content, ...rest }) => rest);
 
+  if (outcome?.error?.code === "STARTER_FETCH_FAILED") {
+    // A real S3 failure is reported as such, never as an empty workspace.
+    console.error(`[filesListHandler] starter files unavailable for session ${sessionId}: ${outcome.error.message}`);
+    return {
+      statusCode: 502,
+      headers: { ...NO_CACHE_HEADERS, "Retry-After": "5" },
+      body: { success: false, retryable: true, code: "STARTER_FILES_UNAVAILABLE", message: outcome.error.message, bootstrapState },
+    };
+  }
+
   if (outcome === LIST_TIMED_OUT || outcome?.error) {
     const cached = session?.files;
     if (cached?.length) {
-      return ok({ files: strip(cached), stale: true, ready: bootstrapState === "READY", bootstrapState }, 200, NO_CACHE_HEADERS);
+      return ok({ files: strip(cached), stale: true, ready, bootstrapState }, 200, NO_CACHE_HEADERS);
     }
     const reason = outcome === LIST_TIMED_OUT ? "The lab workspace is still loading." : (outcome.error?.message || "Could not read the lab workspace.");
     console.warn(`[filesListHandler] list ${outcome === LIST_TIMED_OUT ? "timed out" : "failed"} for session ${sessionId}: ${reason}`);
@@ -86,7 +123,7 @@ export const filesListHandler = async (event) => {
   // Omit bodies from the tree payload; content is served via /files/content
   return ok({
     files: strip(outcome),
-    ready: bootstrapState === "READY",
+    ready,
     bootstrapState,
   }, 200, NO_CACHE_HEADERS);
 };
@@ -102,38 +139,38 @@ export const filesContentHandler = async (event) => {
     "Expires": "0"
   };
 
-  const labId = (session?.labId || "").toLowerCase();
-  const labType = (session?.labType || "").toLowerCase();
-  const isDotnet = labType === "dotnet" || labId === "dotnet-lab" || labId.includes("dotnet");
-
-  // Serve cached body immediately only if fresh was not explicitly requested
+  // Serve the cached body unless fresh was requested. Content that is saved but not yet in the
+  // container (syncPending) is always served from the cache: the container copy is older.
   const cached = session?.files?.find((f) => f.path === filePath);
   const suspiciousEmptyXml =
     typeof cached?.content === "string" &&
     cached.content.trim() === "" &&
     /\/res\/.+\.xml$/i.test(filePath || "");
-  if (!forceFresh && cached && typeof cached.content === "string" && !suspiciousEmptyXml) {
+  const cacheUsable = cached && typeof cached.content === "string" && !suspiciousEmptyXml;
+  if (cacheUsable && (!forceFresh || cached.syncPending || !canUseContainerWorkspace(session))) {
     return ok({
       path: filePath,
       content: cached.content,
       language: cached.language || languageFromPath(filePath),
+      rev: cached.rev ?? 0,
     }, 200, NO_CACHE_HEADERS);
   }
 
-  if (session?.status === "running") {
+  // Never read the container while the starter bootstrap is still extracting over it.
+  if (canUseContainerWorkspace(session)) {
     try {
       const containerContent = await readFromContainer(session, filePath);
       if (containerContent !== null) {
-        const language = languageFromPath(filePath);
-        cacheFileContent(sessionId, {
-          path: filePath,
-          content: containerContent,
-          language,
-        }).catch(() => {});
+        // If a save landed while we were reading, the saved content is returned instead.
+        const record = await cacheFileContent(
+          sessionId,
+          { path: filePath, content: containerContent, language: languageFromPath(filePath) },
+          { expectedRev: cached?.rev ?? 0 },
+        );
         return ok({
           path: filePath,
-          content: containerContent,
-          language,
+          content: record.content,
+          language: record.language,
         }, 200, NO_CACHE_HEADERS);
       }
     } catch (err) {
@@ -153,7 +190,8 @@ export const filesContentHandler = async (event) => {
 };
 
 export const filesSaveHandler = async (event) => {
-  const { sessionId, session } = await assertSessionAccess(event);
+  const { sessionId, session, dbSession } = await assertSessionAccess(event);
+  assertWorkspaceWritable({ session, dbSession });
   const { path: rawPath, content, name, language } = event.body || {};
   const filePath = requireWorkspacePath(rawPath);
   if (content === undefined || content === null) {
@@ -176,35 +214,42 @@ export const filesSaveHandler = async (event) => {
     throw badRequest(validation.error);
   }
 
-  await upsertFile(sessionId, { path: filePath, content, name, language });
-  return ok({ message: "File saved successfully" });
+  let record;
+  try {
+    record = await upsertFile(sessionId, { path: filePath, content, name, language });
+  } catch (err) {
+    if (err.code === "SAVE_SYNC_FAILED") {
+      throw new HttpError(err.message, 502, { code: "SAVE_SYNC_FAILED", retryable: true, path: filePath });
+    }
+    if (err.code === "WORKSPACE_STATE_TOO_LARGE") {
+      // Nothing was written; the editor keeps the change as unsaved.
+      throw new HttpError(err.message, 413, { code: "WORKSPACE_STATE_TOO_LARGE", retryable: false, path: filePath });
+    }
+    throw err;
+  }
+  return ok({ message: "File saved successfully", path: filePath, rev: record?.rev ?? null });
 };
 
 export const filesDeleteHandler = async (event) => {
-  const { sessionId, session } = await assertSessionAccess(event);
+  const { sessionId, session, dbSession } = await assertSessionAccess(event);
+  assertWorkspaceWritable({ session, dbSession });
   const filePath = requireWorkspacePath(event.queryStringParameters?.path);
 
   console.log(`[filesDeleteHandler] Deleting file: sessionId=${sessionId}, filePath=${filePath}`);
 
+  // deleteFile also removes the file from the container (once; it used to be deleted twice).
   try {
     await deleteFile(sessionId, filePath);
   } catch (e) {
     console.warn("deleteFile error (ignoring):", e.message);
   }
 
-  if (session?.status === "running") {
-    try {
-      await deleteFromContainer(session, filePath);
-    } catch (err) {
-      console.warn("[filesDelete] container proxy skipped:", err.message);
-    }
-  }
-
   return ok({ message: "File deleted successfully" });
 };
 
 export const filesRenameHandler = async (event) => {
-  const { sessionId, session } = await assertSessionAccess(event);
+  const { sessionId, session, dbSession } = await assertSessionAccess(event);
+  assertWorkspaceWritable({ session, dbSession });
   const { oldPath, newPath } = event.body || {};
 
   if (!oldPath || !newPath) throw badRequest("oldPath and newPath are required");
@@ -218,6 +263,9 @@ export const filesRenameHandler = async (event) => {
 
   if (session?.status !== "running") {
     throw badRequest("Session is not running");
+  }
+  if (session?.taskArn && !isWorkspaceReady(session)) {
+    throw new HttpError("The lab workspace is still initializing. Try again in a moment.", 409, { code: "WORKSPACE_INITIALIZING", retryable: true });
   }
 
   const updatedFiles = await renameFile(sessionId, from, to);

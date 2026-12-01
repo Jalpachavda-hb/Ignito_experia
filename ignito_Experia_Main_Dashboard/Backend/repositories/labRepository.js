@@ -75,11 +75,15 @@ class LabRepository {
       : "WHERE LabCode = ?";
     const whereParams = isNum ? [String(labId), Number(labId)] : [String(labId)];
 
+    // Description is optional here: the Lab Details section saves it separately, and a lab
+    // update without it must not wipe the short description.
+    const descriptionSql = Description === undefined ? "" : "Description = ?, ";
+    const descriptionParams = Description === undefined ? [] : [Description || null];
     await pool.query(
-      `UPDATE labs SET 
+      `UPDATE labs SET
         LabCode = ?, Title = ?, Subtitle = ?, Logo = ?,
         BaseTokenPrice = ?, Complexity = ?, Category = ?,
-        Description = ?, TaskDefinition = ?, RuntimeType = ?,
+        ${descriptionSql}TaskDefinition = ?, RuntimeType = ?,
         RuntimePort = ?, RuntimePath = ?, ContainerApiEnabled = ?,
         ContainerApiPort = ?, DisplayOrder = ?, UpdatedBy = ?, UpdatedDate = NOW()
        ${whereClause}`,
@@ -87,7 +91,7 @@ class LabRepository {
         LabCode, Title, Subtitle || null, Logo || null,
         BaseTokenPrice != null ? Number(BaseTokenPrice) : 100.0,
         Complexity || null,
-        Category || null, Description || null, TaskDefinition || null,
+        Category || null, ...descriptionParams, TaskDefinition || null,
         RuntimeType || "ide", RuntimePort || null, RuntimePath || null,
         ContainerApiEnabled ? 1 : 0, ContainerApiPort || null,
         DisplayOrder || 0, UpdatedBy || null,

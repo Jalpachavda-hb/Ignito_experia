@@ -7,7 +7,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import '@xterm/xterm/css/xterm.css';
 import { Terminal as TerminalIcon, X, Plus, Power, ArrowLeft, RefreshCw, Clock } from 'lucide-react';
 
-const TerminalInstance = forwardRef(({ session, isActive, onTerminalCommand, isLabBusy }: { session: any, isActive: boolean, onTerminalCommand?: () => void, isLabBusy?: boolean }, ref) => {
+const TerminalInstance = forwardRef(({ session, isActive, onTerminalCommand, isLabBusy, inputDisabled = false }: { session: any, isActive: boolean, onTerminalCommand?: () => void, isLabBusy?: boolean, inputDisabled?: boolean }, ref) => {
   const [terminalState, setTerminalState] = useState('initializing');
   const [statusMessage, setStatusMessage] = useState('Connecting...');
 
@@ -15,6 +15,32 @@ const TerminalInstance = forwardRef(({ session, isActive, onTerminalCommand, isL
   const xtermRef = useRef<any>(null);
   const socketRef = useRef<any>(null);
   const fitAddonRef = useRef<any>(null);
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  // The lab session ended: keep the scrollback readable, accept no more input.
+  const inputDisabledRef = useRef(inputDisabled);
+  inputDisabledRef.current = inputDisabled;
+  // Last size sent to the container shell (resize events are only sent when it changes).
+  const lastSizeRef = useRef<{ cols: number; rows: number } | null>(null);
+
+  /** Fit the terminal to its (padded) container and tell the shell, only if the size changed. */
+  const fitAndSync = () => {
+    const term = xtermRef.current;
+    const fit = fitAddonRef.current;
+    const el = terminalRef.current;
+    // A hidden tab has no size: fitting it would shrink the shell to 1 column.
+    if (!term || !fit || !el || !isActiveRef.current || el.clientWidth === 0 || el.clientHeight === 0) return;
+    try {
+      fit.fit();
+    } catch {
+      return;
+    }
+    const size = { cols: term.cols, rows: term.rows };
+    const last = lastSizeRef.current;
+    if (last && last.cols === size.cols && last.rows === size.rows) return;
+    lastSizeRef.current = size;
+    socketRef.current?.emit('terminal-resize', size);
+  };
 
   useImperativeHandle(ref, () => ({
     runFile: (file: any) => {
@@ -66,16 +92,20 @@ const TerminalInstance = forwardRef(({ session, isActive, onTerminalCommand, isL
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
 
-    if (terminalRef.current) {
-      term.open(terminalRef.current);
-      fitAddon.fit();
-      term.focus();
-    }
-
     xtermRef.current = term;
     fitAddonRef.current = fitAddon;
+    lastSizeRef.current = null;
+    term.options.disableStdin = inputDisabledRef.current;
+
+    if (terminalRef.current) {
+      term.open(terminalRef.current);
+      // Fit after layout (the container may not have its final size during this render).
+      requestAnimationFrame(() => fitAndSync());
+      if (!inputDisabledRef.current) term.focus();
+    }
 
     term.onData((data) => {
+      if (inputDisabledRef.current) return;
       socket.emit('terminal-input', data);
       if (data.includes('\r') || data.includes('\n')) {
         onTerminalCommand?.();
@@ -110,8 +140,9 @@ const TerminalInstance = forwardRef(({ session, isActive, onTerminalCommand, isL
     });
 
     socket.on('connect', () => {
-      const dims = { cols: term.cols, rows: term.rows };
-      socket.emit('terminal-resize', dims);
+      // A new shell does not know the size yet: always send it once per connection.
+      lastSizeRef.current = { cols: term.cols, rows: term.rows };
+      socket.emit('terminal-resize', lastSizeRef.current);
     });
 
     socket.on('disconnect', () => {
@@ -119,24 +150,37 @@ const TerminalInstance = forwardRef(({ session, isActive, onTerminalCommand, isL
       setStatusMessage('Disconnected from Server');
     });
 
-    const handleResize = () => {
-      if (fitAddonRef.current && xtermRef.current) {
-        fitAddonRef.current.fit();
-        socket.emit('terminal-resize', {
-          cols: xtermRef.current.cols,
-          rows: xtermRef.current.rows
-        });
-      }
-    };
-
-    window.addEventListener('resize', handleResize);
-
     return () => {
-      window.removeEventListener('resize', handleResize);
       socket.disconnect();
       term.dispose();
     };
   };
+
+  // Re-fit whenever the terminal's own box changes size: browser resize, a side panel opened or
+  // dragged, fullscreen. One fit per animation frame, so a drag does not flood the shell.
+  useEffect(() => {
+    const el = terminalRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') {
+      const onResize = () => fitAndSync();
+      window.addEventListener('resize', onResize);
+      return () => window.removeEventListener('resize', onResize);
+    }
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => fitAndSync());
+    });
+    observer.observe(el);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (xtermRef.current) xtermRef.current.options.disableStdin = inputDisabled;
+    if (inputDisabled) xtermRef.current?.blur?.();
+  }, [inputDisabled]);
 
   useEffect(() => {
     const cleanup = initConnection();
@@ -164,18 +208,19 @@ const TerminalInstance = forwardRef(({ session, isActive, onTerminalCommand, isL
   }, [terminalState]);
 
   useEffect(() => {
-    if (isActive && fitAddonRef.current && xtermRef.current && socketRef.current) {
-      setTimeout(() => {
+    if (!isActive) return;
+    // The tab just became visible: it has a size again.
+    const frame = requestAnimationFrame(() => {
+      fitAndSync();
+      if (!inputDisabledRef.current) {
         try {
-          fitAddonRef.current.fit();
-          xtermRef.current.focus();
-          socketRef.current.emit('terminal-resize', {
-            cols: xtermRef.current.cols,
-            rows: xtermRef.current.rows
-          });
-        } catch (e) { }
-      }, 50);
-    }
+          xtermRef.current?.focus();
+        } catch {
+          // terminal already disposed
+        }
+      }
+    });
+    return () => cancelAnimationFrame(frame);
   }, [isActive]);
 
   return (
@@ -213,16 +258,16 @@ const TerminalInstance = forwardRef(({ session, isActive, onTerminalCommand, isL
         </div>
       )}
 
-      <div
-        className="h-full w-full p-0 absolute inset-0 opacity-100 visible"
-      >
-        <div ref={terminalRef} className="h-full w-full" />
+      {/* The padding sits on xterm's direct parent: FitAddon subtracts it when sizing, so text
+          never touches the edges and the last row is never cut off. */}
+      <div className="absolute inset-0">
+        <div ref={terminalRef} className="h-full w-full box-border pl-3 pr-1 pt-2 pb-1" />
       </div>
     </div>
   );
 });
 
-const Terminal = forwardRef(({ session, hideHeader, onStopLab, onBack, onClose, onTerminalCommand, isLabBusy, remainingTime }: any, ref) => {
+const Terminal = forwardRef(({ session, hideHeader, onStopLab, onBack, onClose, onTerminalCommand, isLabBusy, remainingTime, sessionEnded = false }: any, ref) => {
   const [tabs, setTabs] = useState([
     { id: 'default', name: 'bash' }
   ]);
@@ -332,6 +377,7 @@ const Terminal = forwardRef(({ session, hideHeader, onStopLab, onBack, onClose, 
             ref={activeTabId === tab.id ? activeInstanceRef : null}
             onTerminalCommand={onTerminalCommand}
             isLabBusy={isLabBusy}
+            inputDisabled={sessionEnded}
           />
         ))}
       </div>

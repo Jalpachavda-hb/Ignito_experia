@@ -217,13 +217,14 @@ export const executeViaSsm = async (session, { path: filePath, content, language
     content.includes("ErrorViewModel")
   );
 
-  const isMvcProject =
-    resolvedDotnetSubtype === "mvc" ||
+  // The session's configured subtype decides; file-content heuristics only apply to legacy
+  // sessions that have none (a Console lab is never treated as MVC because of a file's text).
+  const isMvcProject = resolvedDotnetSubtype ? resolvedDotnetSubtype === "mvc" : (
     hasMvcSignatures ||
     containerPath.includes("/MyWebApp/") ||
     containerPath.toLowerCase().includes("/controllers/") ||
     containerPath.toLowerCase().includes("/views/") ||
-    containerPath.toLowerCase().endsWith(".cshtml");
+    containerPath.toLowerCase().endsWith(".cshtml"));
 
   // Restart x11vnc (if needed) with the task's VNC_PASSWORD. If the variable is missing, lock it
   // with a random password nobody knows (fail closed), never with -nopw.
@@ -310,11 +311,8 @@ if [ "${isMvcProject ? "1" : "0"}" = "1" ]; then
   if [ -f "${containerPath}" ] && [ "$(basename "${containerPath}")" = "Program.cs" ]; then
     cp -f "${containerPath}" "$PROJ_DIR/Program.cs" 2>/dev/null || true
   fi
-  if [ -f "/tmp/workspace/workspace/Program.cs" ] && [ "$PROJ_DIR" != "/tmp/workspace/workspace" ]; then
-    cp -f "/tmp/workspace/workspace/Program.cs" "$PROJ_DIR/Program.cs" 2>/dev/null || true
-  elif [ -f "/workspace/Program.cs" ] && [ "$PROJ_DIR" != "/workspace" ]; then
-    cp -f "/workspace/Program.cs" "$PROJ_DIR/Program.cs" 2>/dev/null || true
-  fi
+  # (A workspace-root Program.cs is never copied over the project's own Program.cs: the root
+  # file was a duplicate, and copying it replaced the student's real project code.)
 
   for sub in Controllers Models Views wwwroot; do
     if [ -d "/tmp/workspace/workspace/$sub" ] && [ "$PROJ_DIR" != "/tmp/workspace/workspace" ]; then
@@ -437,7 +435,9 @@ echo "###EXIT_CODE:$?"
   
   // Parse exit status code
   const exitCodeMatch = (rawOutput || "").match(/###EXIT_CODE:(\d+)/);
-  let exitCode = 0;
+  // The runner script always prints the marker; without it the output was cut off, so the run
+  // must not be reported as successful.
+  let exitCode = null;
   let cleanOutput = rawOutput || "";
   if (exitCodeMatch) {
     exitCode = parseInt(exitCodeMatch[1], 10);
@@ -472,12 +472,16 @@ echo "###EXIT_CODE:$?"
       cleanError = "Execution failed";
     }
   }
+  if (exitCode === null) {
+    cleanError = "The runtime did not report an exit status; the output may be incomplete.";
+  }
 
   return {
     success,
     output: cleanOutput,
     plotHtml,
     error: cleanError,
+    exitCode,
   };
 };
 

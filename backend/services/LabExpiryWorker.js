@@ -3,6 +3,10 @@ import labSessionRepository from "../repositories/LabSessionRepository.js";
 import { stopEcsTask, isEcsEnabled, describeTask } from "./ecsService.js";
 import { deleteSession, getAllActiveSessions } from "./sessionRepository.js";
 import usageBillingService from "./UsageBillingService.js";
+import { END_REASONS } from "../lib/sessionEndReason.js";
+
+const recordEndReason = (sessionId, reason) =>
+  Promise.resolve(labSessionRepository.setEndReason?.(sessionId, reason)).catch(() => false);
 
 // Idle stop (docs/lab-startup-optimization.md §3.3). 0 = disabled.
 const IDLE_TIMEOUT_MINUTES = Number(process.env.LAB_IDLE_TIMEOUT_MINUTES || 0);
@@ -28,6 +32,7 @@ export async function stopIdleSessions() {
         await stopEcsTask(session.taskArn).catch((e) =>
           console.error(`[LabExpiryWorker] Error stopping idle task:`, e.message));
       }
+      await recordEndReason(session.sessionId, END_REASONS.IDLE_TIMEOUT);
       await labSessionRepository.updateSession(session.sessionId, {
         Status: "STOPPED",
         EndedAt: new Date().toISOString().slice(0, 19).replace("T", " "),
@@ -41,6 +46,36 @@ export async function stopIdleSessions() {
 
 let workerIntervalHandle = null;
 
+/**
+ * The session's token time is over: stop its container, mark it EXPIRED (reason: tokens
+ * exhausted) and drop the runtime record. Used by the worker and by GET /lab-sessions/:id when it
+ * is the first to notice (it used to mark the row EXPIRED and leave the ECS task running, because
+ * the worker only picks up sessions that are still RUNNING).
+ * `session` is a lab_sessions row (SessionId, UserId, TaskArn, AllocatedCredits).
+ */
+export async function expireSession(session) {
+  console.log(`[LabExpiryWorker] Expiring session: ${session.SessionId} for User ${session.UserId}`);
+
+  if (session.TaskArn && isEcsEnabled()) {
+    try {
+      await stopEcsTask(session.TaskArn);
+    } catch (stopErr) {
+      console.error(`[LabExpiryWorker] Error stopping ECS task ${session.TaskArn}:`, stopErr.message);
+    }
+  }
+
+  await recordEndReason(session.SessionId, END_REASONS.TOKENS_EXHAUSTED);
+  const endedAt = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  await labSessionRepository.updateSession(session.SessionId, {
+    Status: 'EXPIRED',
+    EndedAt: endedAt,
+    FinalCreditsConsumed: session.AllocatedCredits
+  });
+
+  await deleteSession(session.SessionId).catch(() => {});
+  console.log(`[LabExpiryWorker] Session ${session.SessionId} marked as EXPIRED.`);
+}
+
 export async function checkAndExpireSessions() {
   try {
     const expiredSessions = await labSessionRepository.getExpiredSessions();
@@ -49,25 +84,7 @@ export async function checkAndExpireSessions() {
 
       for (const session of expiredSessions) {
         try {
-          console.log(`[LabExpiryWorker] Expiring session: ${session.SessionId} for User ${session.UserId}`);
-
-          if (session.TaskArn && isEcsEnabled()) {
-            try {
-              await stopEcsTask(session.TaskArn);
-            } catch (stopErr) {
-              console.error(`[LabExpiryWorker] Error stopping ECS task ${session.TaskArn}:`, stopErr.message);
-            }
-          }
-
-          const endedAt = new Date().toISOString().slice(0, 19).replace('T', ' ');
-          await labSessionRepository.updateSession(session.SessionId, {
-            Status: 'EXPIRED',
-            EndedAt: endedAt,
-            FinalCreditsConsumed: session.AllocatedCredits
-          });
-
-          await deleteSession(session.SessionId).catch(() => {});
-          console.log(`[LabExpiryWorker] Session ${session.SessionId} marked as EXPIRED.`);
+          await expireSession(session);
         } catch (sessErr) {
           console.error(`[LabExpiryWorker] Failed to process expiry for session ${session.SessionId}:`, sessErr.message);
         }
@@ -86,6 +103,7 @@ export async function checkAndExpireSessions() {
           if (task && task.lastStatus === 'STOPPED') {
             console.log(`[LabExpiryWorker] Confirmed ECS task ${session.TaskArn} is STOPPED. Marking session ${session.SessionId} as STOPPED.`);
             const endedAt = new Date().toISOString().slice(0, 19).replace('T', ' ');
+            await recordEndReason(session.SessionId, END_REASONS.CONTAINER_STOPPED);
             await labSessionRepository.updateSession(session.SessionId, {
               Status: 'STOPPED',
               EndedAt: endedAt,

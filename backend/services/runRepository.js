@@ -6,13 +6,15 @@ const memoryRuns = new Map();
 
 export const createRunId = () => `run_${crypto.randomBytes(6).toString("hex")}`;
 
-export const createRun = async ({ sessionId, labType }) => {
+export const createRun = async ({ sessionId, labType, userId = null }) => {
   const runId = createRunId();
   const record = {
     runId,
     sessionId,
     labType,
-    status: "QUEUED",
+    // Owner kept on the run: the session record is deleted when the lab stops.
+    ...(userId !== null && userId !== undefined ? { userId: String(userId) } : {}),
+    status: "RUNNING",
     createdAt: Math.floor(Date.now() / 1000),
     expiryTime: Math.floor(Date.now() / 1000) + 2 * 3600,
   };
@@ -33,14 +35,22 @@ export const getRun = async (runId) => {
 };
 
 export const completeRun = async (runId, result) => {
+  const timedOut = Boolean(result.timedOut || result.status === "TIMEOUT");
   const updates = {
-    status: result.success ? "COMPLETED" : "FAILED",
-    success: result.success,
+    status: timedOut ? "TIMEOUT" : result.success ? "COMPLETED" : "FAILED",
+    success: Boolean(result.success),
+    exitCode: Number.isInteger(result.exitCode) ? result.exitCode : null,
+    timedOut,
+    ...(typeof result.stderr === "string" ? { stderr: result.stderr } : {}),
     output: result.output || "",
     plotHtml: result.plotHtml || null,
     error: result.error || result.runtimeError || "",
     syntaxError: result.syntaxError || "",
     runtimeError: result.runtimeError || "",
+    ...(result.phase ? { phase: result.phase } : {}),
+    ...(typeof result.buildFailed === "boolean" ? { buildFailed: result.buildFailed } : {}),
+    // Compiler diagnostics (.NET Console), capped so a huge error list cannot bloat the record.
+    ...(Array.isArray(result.diagnostics) ? { diagnostics: result.diagnostics.slice(0, 100) } : {}),
     completedAt: Math.floor(Date.now() / 1000),
   };
 

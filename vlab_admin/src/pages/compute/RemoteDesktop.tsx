@@ -6,7 +6,6 @@ import {
   fetchUserActiveSession,
   startLabSession,
   fetchLabSessionStatus,
-  stopLabSession,
   waitForLabSessionReady,
   fetchJupyterHealth,
   fetchLabDetails,
@@ -23,7 +22,9 @@ import { useLabHeartbeat } from '@/hooks/use-lab-heartbeat';
 import { resolveApiRelativeUrl } from '@/config/env';
 import CloudEditor from './Editor';
 import Terminal from './Terminal';
-import { SessionTimeoutModal } from '../student/my-labs/components/session-timeout-modal';
+import { LabSessionEndedModal } from './LabSessionEndedModal';
+import { useSessionEndWatcher } from './useSessionEndWatcher';
+import type { SessionEndInfo } from './sessionEnd';
 import { ArrowLeft, Power, Clock } from 'lucide-react';
 import AndroidEmulator from './AndroidEmulator';
 
@@ -197,7 +198,9 @@ export const RemoteDesktop = () => {
   const [showStopModal, setShowStopModal] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const user = useAuthStore(state => state.auth.user);
-  const { stopLab, elapsedTime: remainingTime, setActiveSession } = useLabSessionStore();
+  const { stopLab, elapsedTime: remainingTime, setActiveSession, markSessionEnded } = useLabSessionStore();
+  // Last save attempt of the editor after the backend ended the session (shown in the dialog).
+  const [endSaveNote, setEndSaveNote] = useState<string | null>(null);
 
   const search = location.search as Record<string, string>;
   const labId = search.labId || '';
@@ -311,9 +314,34 @@ export const RemoteDesktop = () => {
     return () => clearInterval(handle);
   }, [connecting, error, startedAtMs]);
 
+  // Backend-ended session (tokens exhausted, idle stop, container gone, stopped elsewhere). Not
+  // active while this page performs a manual Stop: that is not "ended by the backend".
+  const handleSessionEnded = (info: SessionEndInfo) => {
+    if (!session?.sessionId) return;
+    markSessionEnded(session.sessionId, info.status === 'expired' ? 'expired' : 'stopped');
+    forgetLabSession(labId);
+  };
+  const { ended: sessionEnded, checkNow: checkSessionNow } = useSessionEndWatcher({
+    sessionId: connecting ? null : session?.sessionId,
+    expiresAt: session?.expiresAt ?? null,
+    enabled: !isStopping && !showStopModal,
+    onEnded: handleSessionEnded,
+  });
+
   const { idleWarning, dismissIdleWarning } = useLabHeartbeat(
-    connecting ? null : session?.sessionId,
-    session?.idleTimeoutMinutes ?? null
+    connecting || sessionEnded ? null : session?.sessionId,
+    session?.idleTimeoutMinutes ?? null,
+    () => void checkSessionNow(),
+  );
+
+  const sessionEndedDialog = (
+    <LabSessionEndedModal
+      ended={sessionEnded}
+      codeStaysVisible={getEffectiveRuntimeType(session, labRuntimeType) === 'ide'}
+      saveNote={endSaveNote}
+      onTopUp={() => navigate({ to: '/student/credit-wallet' })}
+      onBackToLabs={() => navigate({ to: '/student/my-labs' })}
+    />
   );
 
   const handleRetry = () => {
@@ -469,8 +497,8 @@ export const RemoteDesktop = () => {
   if (session && isTerminalSession) {
     return (
       <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#0c0c0c]">
-        <Terminal session={session} hideHeader={false} onStopLab={() => setShowStopModal(true)} onBack={() => navigate({ to: '/student/my-labs' })} remainingTime={remainingTime} />
-        <SessionTimeoutModal session={session} />
+        <Terminal session={session} hideHeader={false} sessionEnded={Boolean(sessionEnded)} onStopLab={() => setShowStopModal(true)} onBack={() => navigate({ to: '/student/my-labs' })} remainingTime={remainingTime} />
+        {sessionEndedDialog}
         {stopLabDialog}
         {idleBanner}
       </div>
@@ -480,8 +508,17 @@ export const RemoteDesktop = () => {
   if (session && isBuiltInEditorSession) {
     return (
       <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#f4f6f8]">
-        <CloudEditor session={session} hideHeader={false} onStopLab={() => setShowStopModal(true)} onBack={() => navigate({ to: '/student/my-labs' })} remainingTime={remainingTime} />
-        <SessionTimeoutModal session={session} />
+        <CloudEditor
+          session={session}
+          hideHeader={false}
+          sessionEnded={Boolean(sessionEnded)}
+          onSessionMaybeEnded={() => void checkSessionNow()}
+          onEndSaveResult={setEndSaveNote}
+          onStopLab={() => setShowStopModal(true)}
+          onBack={() => navigate({ to: '/student/my-labs' })}
+          remainingTime={remainingTime}
+        />
+        {sessionEndedDialog}
         {stopLabDialog}
         {idleBanner}
       </div>
@@ -492,7 +529,7 @@ export const RemoteDesktop = () => {
     return (
       <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#0c0c0c]">
         <AndroidEmulator session={session} onStopLab={() => setShowStopModal(true)} onBack={() => navigate({ to: '/student/my-labs' })} remainingTime={remainingTime} />
-        <SessionTimeoutModal session={session} />
+        {sessionEndedDialog}
         {stopLabDialog}
         {idleBanner}
       </div>
@@ -504,7 +541,7 @@ export const RemoteDesktop = () => {
     return (
       <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#0c0c0c]">
         <JupyterEmbed url={labToolUrl} sessionId={session?.sessionId} onStopLab={() => setShowStopModal(true)} onBack={() => navigate({ to: '/student/my-labs' })} remainingTime={remainingTime} />
-        <SessionTimeoutModal session={session} />
+        {sessionEndedDialog}
         {stopLabDialog}
         {idleBanner}
       </div>

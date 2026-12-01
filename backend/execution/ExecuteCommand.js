@@ -45,64 +45,22 @@ const markHttpUnreachable = (sessionId, reason) => {
   httpUnreachable.set(sessionId, Date.now());
 };
 
+export class ExecutionUnavailableError extends Error {
+  constructor(message = "No lab container is running for this session, so the code cannot be executed. Restart the lab and try again.") {
+    super(message);
+    this.code = "EXECUTION_ENVIRONMENT_UNAVAILABLE";
+  }
+}
+
 export class ExecuteCommand {
   static async execute(session, runId, payload) {
     const host = getContainerHost(session);
     // Real Container Mode if taskArn is defined (local development can connect to ECS container)
     // Mock Mode is only for local standalone testing if no container task exists
-    const isLocalMock = !session.taskArn || process.env.FORCE_MOCK_EXECUTION === "true";
-
-    if (isLocalMock) {
-      LogStreamer.sendRunLog(runId, "Starting Selenium Environment...", "status");
-      await new Promise(r => setTimeout(r, 600));
-
-      LogStreamer.sendRunLog(runId, "Launching Chrome...", "status");
-      await new Promise(r => setTimeout(r, 600));
-
-      LogStreamer.sendRunLog(runId, "Connecting to browser...", "status");
-      await new Promise(r => setTimeout(r, 600));
-
-      LogStreamer.sendRunLog(runId, "🟢 Browser Connected", "status");
-
-      // Extract target URL from payload content if possible to print in mock log
-      let targetUrl = "https://example.com/login";
-      if (payload.content) {
-        const urlMatch = payload.content.match(/driver\.(?:get|navigate\(\)\.to)\s*\(\s*['"](https?:\/\/[^'"]+)['"]\s*\)/i);
-        if (urlMatch) {
-          targetUrl = urlMatch[1];
-        }
-      }
-
-      const simulatedSteps = [
-        { msg: "> webdriver.Chrome() initialized successfully.", delay: 800 },
-        { msg: `> Opening target URL: ${targetUrl}`, delay: 1200 },
-        { msg: "> Finding element by CSS: input[name='username']", delay: 800 },
-        { msg: "> Typing username: 'student_user'...", delay: 600 },
-        { msg: "> Finding element by CSS: input[name='password']", delay: 800 },
-        { msg: "> Typing password: '••••••••'...", delay: 600 },
-        { msg: "> Finding element by XPath: //button[@type='submit']", delay: 800 },
-        { msg: "> Clicking login button...", delay: 1000 },
-        { msg: "> Asserting dashboard page header is visible...", delay: 1000 },
-        { msg: "> Assertion matches: 'Welcome, student_user!'", delay: 500 },
-        { msg: "> Test execution finished.", delay: 400 },
-      ];
-
-      let output = "";
-      for (const step of simulatedSteps) {
-        LogStreamer.sendRunLog(runId, step.msg, "stdout");
-        output += step.msg + "\n";
-        await new Promise(r => setTimeout(r, step.delay));
-      }
-
-      const code = payload.content || "";
-      if (code.includes("assert False") || code.includes("fail()") || code.includes("error") || code.includes("incorrect")) {
-        LogStreamer.sendRunLog(runId, "❌ Assertion Error: Expected 'Welcome, student_user!' but got 'Invalid Credentials'", "stderr");
-        LogStreamer.sendRunLog(runId, "🔴 Test Failed", "status");
-        return { success: false, output: output + "AssertionError: Expected 'Welcome, student_user!' but got 'Invalid Credentials'\n", error: "AssertionError" };
-      } else {
-        LogStreamer.sendRunLog(runId, "🟢 Test Passed", "status");
-        return { success: true, output, error: null };
-      }
+    // No ECS task = no execution environment. This used to return simulated Selenium logs and a
+    // fake "Test Passed" result for every lab; it now fails honestly.
+    if (!session.taskArn) {
+      throw new ExecutionUnavailableError();
     }
 
     // Real ECS Container Execution Pipeline

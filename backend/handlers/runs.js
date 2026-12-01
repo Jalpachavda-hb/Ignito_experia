@@ -1,13 +1,15 @@
 import { ok } from "../lib/apigw.js";
-import { badRequest, forbidden, notFound } from "../lib/errors.js";
+import { badRequest, forbidden, notFound, HttpError } from "../lib/errors.js";
+import { isWorkspaceReady } from "../lib/workspaceState.js";
 import { getSession } from "../services/sessionRepository.js";
 import { createRun, getRun, completeRun } from "../services/runRepository.js";
-import { getFile } from "../services/fileRepository.js";
+import { getFile, upsertFile } from "../services/fileRepository.js";
+import { toWorkspacePath } from "../lib/workspacePath.js";
 import { readFromContainer } from "../services/containerClient.js";
 import { resolveLabType } from "../lib/labTypeMapper.js";
 import { validateFile } from "../utils/validation.js";
-import fs from "fs";
-import path from "path";
+import { ENV } from "../config/env.js";
+import { getRunTimeouts } from "../services/ExecutionService.js";
 
 // Modular Production Pipeline Imports
 import { SessionManager } from "../execution/SessionManager.js";
@@ -17,6 +19,8 @@ import { BrowserManager } from "../execution/BrowserManager.js";
 import { LogStreamer } from "../execution/LogStreamer.js";
 import { ExecuteCommand } from "../execution/ExecuteCommand.js";
 import { PYTHON_PLOT_HOOK_CODE } from "../lib/pythonPlotHook.js";
+import { isMvcSession } from "./mvc.js";
+import { isDotnetConsoleRun, shapeDotnetConsoleResult } from "../services/dotnetConsoleResult.js";
 
 export const runsCreateHandler = async ({ body, auth }) => {
   const sessionId = body?.sessionId || body?.session_id;
@@ -30,6 +34,23 @@ export const runsCreateHandler = async ({ body, auth }) => {
   // 1. Session & Container Validation
   const session = await SessionManager.validateSession(sessionId, auth);
 
+  // ASP.NET Core MVC labs (by lab configuration, not by file names) have their own Build / Run /
+  // Open View workflow (handlers/mvc.js). The console path would run "dotnet run" and wait for a
+  // web server that never exits.
+  if (isMvcSession(session)) {
+    throw new HttpError("This is an ASP.NET Core MVC lab: use Build, Run and Open View.", 409, { code: "USE_MVC_WORKFLOW", retryable: false });
+  }
+
+  // ECS RUNNING is not "workspace ready": the starter bootstrap may still be extracting.
+  if (session.taskArn && !isWorkspaceReady(session)) {
+    throw new HttpError("The lab workspace is still initializing. Run again in a moment.", 409, { code: "WORKSPACE_INITIALIZING", retryable: true });
+  }
+
+  // One active run per session: a second click or a retried request never starts a duplicate.
+  const slot = claimRunSlot(sessionId);
+  let handedOff = false;
+  try {
+
   // 2. Resolve Lab Runtime
   const labType = resolveLabType({
     labId: session.labId,
@@ -42,23 +63,12 @@ export const runsCreateHandler = async ({ body, auth }) => {
 
   let code = content || "";
   if (!code && filePath) {
-    if (session.status === "running") {
-      try {
-        code = await readFromContainer(session, filePath);
-      } catch (err) {
-        console.warn(`[runsCreateHandler] Failed to read from container: ${err.message}`);
-      }
-    }
-    if (!code) {
-      const cleanPath = filePath.replace(/^\/workspace\//, "").replace(/^\/+/, "");
-      const localPath = path.join(path.resolve(process.cwd(), ".."), "workspace", cleanPath);
-      if (fs.existsSync(localPath)) {
-        try {
-          code = fs.readFileSync(localPath, "utf-8");
-        } catch (err) {
-          console.warn(`[runsCreateHandler] Failed to read local file: ${err.message}`);
-        }
-      }
+    // (A fallback that read the backend host's own ../workspace folder was removed: code only
+    // ever runs in the session's container.)
+    try {
+      code = await readFromContainer(session, filePath);
+    } catch (err) {
+      console.warn(`[runsCreateHandler] Failed to read from container: ${err.message}`);
     }
   }
 
@@ -87,9 +97,33 @@ export const runsCreateHandler = async ({ body, auth }) => {
     }
   }
 
-  // 3. File Synchronization
+  // 3. File Synchronization. For container sessions the code that runs is also the code that is
+  // saved (session store + container + MySQL), so what ran is what reopens.
   if (filePath && code) {
-    await FileSync.syncFile(session, filePath, code);
+    let workspacePath = null;
+    try {
+      workspacePath = toWorkspacePath(filePath).workspacePath;
+    } catch (_) {
+      workspacePath = null;
+    }
+    if (session.taskArn && workspacePath && labType !== "testing") {
+      try {
+        await upsertFile(sessionId, { path: workspacePath, content: code, language });
+      } catch (err) {
+        console.warn(`[runsCreateHandler] Pre-run save failed for ${sessionId}: ${err.message}`);
+        return ok({
+          runId: `run_err_${Date.now()}`,
+          status: "FAILED",
+          output: "",
+          error: `Your code could not be synced to the lab workspace, so it was not run: ${err.message}`,
+          syntaxError: "",
+          runtimeError: "",
+          success: false,
+        });
+      }
+    } else {
+      await FileSync.syncFile(session, filePath, code);
+    }
   }
 
   const isPython = language === "python" || (filePath && filePath.endsWith(".py")) || labType === "python" || (session.labId && session.labId.includes("python"));
@@ -100,7 +134,8 @@ export const runsCreateHandler = async ({ body, auth }) => {
   }
 
   // 4. Create database run record
-  const run = await createRun({ sessionId, labType });
+  const run = await createRun({ sessionId, labType, userId: session.userId });
+  slot.runId = run.runId;
 
   const resolvedDotnetSubtype = String(
     body?.dotnetSubtype || session?.dotnetSubtype || session?.subtype || session?.Subtype || ""
@@ -166,14 +201,17 @@ except Exception as e:
   // 5. Execution Coordination
   if (labType === "testing") {
     // Execute inside container asynchronously
+    handedOff = true;
     (async () => {
       try {
         const result = await ExecuteCommand.execute(session, run.runId, payload);
         await completeRun(run.runId, result);
       } catch (err) {
         console.error("[runsCreateHandler] Async execution failed:", err);
+        await completeRun(run.runId, { success: false, output: "", error: err.message || "Execution failed" }).catch(() => {});
       } finally {
         LogStreamer.completeRunLogs(run.runId);
+        releaseRunSlot(sessionId, slot);
       }
     })();
 
@@ -196,33 +234,108 @@ except Exception as e:
     });
   }
 
-  // Non-Selenium execution (Java, Python, .NET, Linux, Hadoop, etc.)
-  let result;
-  try {
-    result = await ExecuteCommand.execute(session, run.runId, payload);
-  } catch (err) {
-    result = {
-      success: false,
-      output: "",
-      error: err.message || "Execution failed",
-      syntaxError: "",
-      runtimeError: err.message || "Execution failed",
+  // Non-Selenium execution (Java, Python, .NET, Linux, Hadoop, etc.). The execution keeps running
+  // after this request returns; its result is stored on the run record.
+  const execution = (async () => {
+    let result;
+    try {
+      result = await ExecuteCommand.execute(session, run.runId, payload);
+    } catch (err) {
+      result = {
+        success: false,
+        output: "",
+        error: err.message || "Execution failed",
+        syntaxError: "",
+        runtimeError: err.message || "Execution failed",
+        exitCode: null,
+      };
+    }
+    // .NET Console: one Run = compile + execute. A compile error is reported as a build failure
+    // with parsed diagnostics (never as a successful or "running" program).
+    if (isDotnetConsoleRun(payload, labType)) {
+      result = shapeDotnetConsoleResult(result, { filePath: payload.path });
+    }
+    await completeRun(run.runId, result).catch((e) => console.error("[runsCreateHandler] completeRun failed:", e.message));
+    LogStreamer.completeRunLogs(run.runId);
+    return result;
+  })().finally(() => releaseRunSlot(sessionId, slot));
+  handedOff = true;
+
+  // Answer within runSyncWaitMs (below the usual 60 s proxy timeout). A first .NET run (NuGet
+  // restore + build) can take minutes: then the client polls GET /runs/:runId instead of the
+  // request being cut off by a proxy and the student clicking Run again.
+  let waitTimer;
+  const outcome = await Promise.race([
+    execution,
+    new Promise((resolve) => { waitTimer = setTimeout(() => resolve(RUN_STILL_ACTIVE), ENV.runSyncWaitMs); }),
+  ]).finally(() => clearTimeout(waitTimer));
+
+  if (outcome === RUN_STILL_ACTIVE) {
+    return {
+      statusCode: 202,
+      headers: {},
+      body: {
+        success: true,
+        runId: run.runId,
+        status: "RUNNING",
+        pollUrl: `/api/runs/${run.runId}`,
+        timeoutMs: getRunTimeouts().backendMs,
+      },
     };
   }
+  return ok(formatRunResult(run.runId, outcome));
+  } finally {
+    if (!handedOff) releaseRunSlot(sessionId, slot);
+  }
+};
 
-  await completeRun(run.runId, result);
-  LogStreamer.completeRunLogs(run.runId);
+const RUN_STILL_ACTIVE = Symbol("run-still-active");
 
-  return ok({
-    runId: run.runId,
-    status: result.success ? "COMPLETED" : "FAILED",
-    output: result.output,
-    plotHtml: result.plotHtml || null,
-    error: result.error,
-    syntaxError: result.syntaxError || "",
-    runtimeError: result.runtimeError || "",
-    success: result.success,
-  });
+const statusOf = (result) => (result.timedOut || result.status === "TIMEOUT" ? "TIMEOUT" : result.success ? "COMPLETED" : "FAILED");
+
+const formatRunResult = (runId, result) => ({
+  runId,
+  status: statusOf(result),
+  output: result.output,
+  plotHtml: result.plotHtml || null,
+  error: result.error,
+  syntaxError: result.syntaxError || "",
+  runtimeError: result.runtimeError || "",
+  stderr: result.stderr,
+  exitCode: result.exitCode ?? null,
+  timedOut: Boolean(result.timedOut || result.status === "TIMEOUT"),
+  success: Boolean(result.success),
+  ...runPhaseFields(result),
+});
+
+// Build/run phase of a compiled-language run (.NET Console): only present when known.
+export const runPhaseFields = (result) => ({
+  ...(result?.phase ? { phase: result.phase } : {}),
+  ...(typeof result?.buildFailed === "boolean" ? { buildFailed: result.buildFailed } : {}),
+  ...(Array.isArray(result?.diagnostics) ? { diagnostics: result.diagnostics } : {}),
+});
+
+// One active run per session. In-process only: correct for the current single pm2 process; a
+// multi-process deployment needs a conditional write on the runs table instead.
+const activeRuns = new Map(); // sessionId -> { runId, startedAt }
+
+const claimRunSlot = (sessionId) => {
+  const current = activeRuns.get(sessionId);
+  const staleAfterMs = getRunTimeouts().backendMs * 2;
+  if (current && Date.now() - current.startedAt < staleAfterMs) {
+    throw new HttpError("A run is already in progress for this lab. Wait for it to finish.", 409, {
+      code: "RUN_IN_PROGRESS",
+      runId: current.runId,
+      retryable: true,
+    });
+  }
+  const slot = { runId: null, startedAt: Date.now() };
+  activeRuns.set(sessionId, slot);
+  return slot;
+};
+
+const releaseRunSlot = (sessionId, slot) => {
+  if (activeRuns.get(sessionId) === slot) activeRuns.delete(sessionId);
 };
 
 export const runsGetHandler = async ({ pathParameters, auth }) => {
@@ -230,12 +343,13 @@ export const runsGetHandler = async ({ pathParameters, auth }) => {
   const run = await getRun(runId);
   if (!run) throw notFound("Run not found");
 
-  const session = await getSession(run.sessionId);
-  if (
-    session &&
-    String(session.userId) !== String(auth.userId) &&
-    auth.role !== "Super Admin"
-  ) {
+  // Ownership from the run record itself (the session record is deleted when a lab stops).
+  let ownerId = run.userId;
+  if (ownerId === undefined || ownerId === null) {
+    const session = await getSession(run.sessionId);
+    ownerId = session?.userId;
+  }
+  if (auth.role !== "Super Admin" && (ownerId === undefined || ownerId === null || String(ownerId) !== String(auth.userId))) {
     throw forbidden("You do not own this run");
   }
 
@@ -249,6 +363,10 @@ export const runsGetHandler = async ({ pathParameters, auth }) => {
     error: run.error || run.runtimeError || "",
     syntaxError: run.syntaxError || "",
     runtimeError: run.runtimeError || "",
+    stderr: run.stderr,
+    exitCode: run.exitCode ?? null,
+    timedOut: Boolean(run.timedOut),
+    ...runPhaseFields(run),
   });
 };
 

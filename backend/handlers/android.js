@@ -4,6 +4,7 @@ import { badRequest, notFound, HttpError } from "../lib/errors.js";
 import { authorizeLabSession } from "../lib/sessionAccess.js";
 import { AndroidBuildService } from "../services/AndroidBuildService.js";
 import { readBinaryFromContainer } from "../services/containerClient.js";
+import { isWorkspaceReady } from "../lib/workspaceState.js";
 
 const getSessionId = (event) =>
   event.headers?.["x-session-id"] ||
@@ -19,6 +20,12 @@ const assertSessionAccess = async (event) => {
 
 export const androidBuildHandler = async (event) => {
   const { session } = await assertSessionAccess(event);
+
+  // The build reads the container workspace; before the starter bootstrap is READY it would
+  // build a half-extracted project (or miss files saved during the bootstrap).
+  if (session.taskArn && !isWorkspaceReady(session)) {
+    throw new HttpError("The Android workspace is still initializing. Try again in a moment.", 409, { code: "WORKSPACE_INITIALIZING", retryable: true });
+  }
 
   if (session.build?.status === "RUNNING") {
     const containerStatus = await AndroidBuildService.readBuildStatusFile(session);

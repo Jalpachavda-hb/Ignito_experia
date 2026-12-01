@@ -1,4 +1,5 @@
 import { labService } from "../services/LabService.js";
+import { labDetailsService } from "../services/LabDetailsService.js";
 import { ok, notFound, serverError, badRequest } from "../lib/apigw.js";
 
 const validateLabPayload = (body) => {
@@ -106,7 +107,8 @@ export async function updateLabHandler(req, res) {
             : (body.tokenCost != null && body.tokenCost !== "" ? parseFloat(body.tokenCost) : 100)),
       Complexity: body.complexity,
       Category: body.category,
-      Description: body.description,
+      // undefined = keep the stored short description (edited in the Lab Details section).
+      Description: body.description === undefined ? undefined : body.description,
       TaskDefinition: body.taskDefinition,
       RuntimeType: body.runtimeType,
       RuntimePort: body.runtimePort != null && body.runtimePort !== "" ? parseInt(body.runtimePort, 10) : null,
@@ -152,6 +154,8 @@ export async function deleteLabHandler(req, res) {
       return res.status(400).json({ success: false, message: "labId is required" });
     }
 
+    // Supporting documents are stored outside the DB: remove them before the lab row goes.
+    await labDetailsService.purgeLab(labId).catch((e) => console.warn("[deleteLabHandler] lab documents not purged:", e.message));
     const result = await labService.deleteLab(labId, req.auth?.ownerId);
     return res.status(200).json({ success: true, message: "Lab deleted successfully", data: result });
   } catch (err) {

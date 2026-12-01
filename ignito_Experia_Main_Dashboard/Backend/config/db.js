@@ -262,7 +262,7 @@ export async function verifyDbConnection() {
 
     console.log("[DB] Tenant tables verified/created successfully.");
 
-    console.log("[DB] Tenant tables verified/created successfully.");
+    await ensureLabDetailsTables(conn);
   } catch (err) {
     console.error("[DB] Failed to initialize database:", err.message);
     try {
@@ -272,6 +272,36 @@ export async function verifyDbConnection() {
     }
   } finally {
     if (conn) conn.release();
+  }
+}
+
+/**
+ * Owner-managed lab details (database/006_lab_details.sql). Additive only: CREATE TABLE IF NOT
+ * EXISTS, nothing is altered or dropped. If the foreign key cannot be created (e.g. a labs table
+ * with a different engine), the table is created without it; the delete handler cleans up anyway.
+ */
+export async function ensureLabDetailsTables(conn) {
+  try {
+    const sql = fs.readFileSync(new URL("../database/006_lab_details.sql", import.meta.url), "utf8");
+    const statements = sql
+      .split("\n")
+      .filter((line) => !line.trim().startsWith("--"))
+      .join("\n")
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const statement of statements) {
+      try {
+        await conn.query(statement);
+      } catch (err) {
+        if (!/FOREIGN KEY/i.test(statement)) throw err;
+        console.warn(`[DB] lab details table created without foreign key: ${err.message}`);
+        await conn.query(statement.replace(/,\s*CONSTRAINT `FK_[^`]+` FOREIGN KEY[^\n]*\n?/i, "\n"));
+      }
+    }
+    console.log("[DB] Lab details tables verified/created successfully.");
+  } catch (err) {
+    console.error("[DB] Could not create lab details tables:", err.message);
   }
 }
 

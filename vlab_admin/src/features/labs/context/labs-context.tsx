@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useState } from 'react'
 import { type Lab } from '../data/schema'
 
-type DialogType = 'view' | 'create' | 'edit' | 'delete' | null
+// readMore = Owner-managed lab details modal (shared with the student dashboard).
+type DialogType = 'view' | 'readMore' | 'create' | 'edit' | 'delete' | null
 
 interface LabsContextType {
   dialogOpen: DialogType

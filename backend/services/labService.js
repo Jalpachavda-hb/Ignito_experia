@@ -71,6 +71,8 @@ const normalizeLabObject = (lab) => {
     },
     containerApiEnabled: Boolean(lab.containerApiEnabled ?? lab.ContainerApiEnabled),
     containerApiPort: lab.containerApiPort ?? lab.ContainerApiPort ?? null,
+    // Port a student's web application listens on inside the task (ASP.NET Core MVC preview).
+    appPort: lab.appPort ?? lab.AppPort ?? lab.runtime?.appPort ?? null,
     displayOrder: lab.displayOrder ?? lab.DisplayOrder ?? 0,
     createdAt: lab.createdAt || lab.CreatedDate || new Date().toISOString(),
     updatedAt: lab.updatedAt || lab.UpdatedDate || new Date().toISOString(),
