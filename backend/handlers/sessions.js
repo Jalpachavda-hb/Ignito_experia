@@ -1,6 +1,6 @@
 import pool from "../lib/mysql.js";
 import { ok } from "../lib/apigw.js";
-import { badRequest, forbidden, notFound, unauthorized } from "../lib/errors.js";
+import { HttpError, badRequest, forbidden, notFound, unauthorized } from "../lib/errors.js";
 import { canonicalLabType } from "../lib/labTypeMapper.js";
 import { getLabById, resolveLabAlias } from "../config/labs.js";
 import { canonicalLabKey } from "../lib/labIdentity.js";
@@ -29,9 +29,17 @@ import {
   resolveTaskNetworking,
 } from "../services/ecsService.js";
 import { clearSessionFiles, clearDiskWorkspace } from "../services/fileRepository.js";
+import { mvcRuntime } from "../services/mvc/index.js";
 import { bootstrap as bootstrapSession, switchDotnetSubtypeWorkspace } from "../services/workspaceBootstrapService.js";
+import { dotnetStarterKey } from "../services/dotnetProjectSwitch.js";
 import userWorkspaceService from "../services/UserWorkspaceService.js";
 import { resolveAuthTenantId } from "../lib/studentTenant.js";
+import { END_REASONS, deriveEndReason, isTerminalStatus } from "../lib/sessionEndReason.js";
+import { expireSession } from "../services/LabExpiryWorker.js";
+
+// Best effort: a database without the EndReason column must never break a start/stop.
+const recordEndReason = (sessionId, reason) =>
+  Promise.resolve(labSessionRepository.setEndReason?.(sessionId, reason)).catch(() => false);
 import { applyRuntimeReadiness } from "../services/sessionReadiness.js";
 import studentLabAccessService, { invalidateStudentLabAccess } from "../services/StudentLabAccessService.js";
 
@@ -162,6 +170,10 @@ export const sessionsStartHandler = async ({ body, auth }) => {
 
       if (shouldAutoComplete) {
         console.log(`[sessionsStartHandler] Auto-completing stale session ${activeSession.SessionId}: ${autoCompletedReason}`);
+        await recordEndReason(
+          activeSession.SessionId,
+          isExpired ? END_REASONS.TOKENS_EXHAUSTED : (body?.force || body?.resetPrevious) ? END_REASONS.USER_STOPPED : END_REASONS.CONTAINER_STOPPED,
+        );
         await labSessionRepository.updateSession(activeSession.SessionId, {
           Status: 'STOPPED',
           EndedAt: new Date()
@@ -183,6 +195,25 @@ export const sessionsStartHandler = async ({ body, auth }) => {
       if (String(resolveLabAlias(activeSession.LabId)).toLowerCase() === String(resolveLabAlias(labId)).toLowerCase()) {
         const existingType = canonicalLabType(resolveLabAlias(activeSession.LabId));
         const existingStatus = String(activeSession.Status || "STARTING").toUpperCase();
+        // .NET: the student chose Console or MVC. Reconnecting used to hand back the running
+        // session's project whatever was chosen (opening Console showed the MVC Program.cs).
+        const existingSubtype = String(activeSession.Subtype || "").toLowerCase();
+        let effectiveSubtype = activeSession.Subtype || null;
+        let switchedProject = false;
+        if ((dotnetSubtype === "mvc" || dotnetSubtype === "console") && (existingSubtype === "mvc" || existingSubtype === "console") && dotnetSubtype !== existingSubtype) {
+          const runtime = await getSession(activeSession.SessionId).catch(() => null);
+          const workspaceReady = existingStatus !== "STARTING" && runtime?.status === "running" && String(runtime?.bootstrapState || "").toUpperCase() === "READY";
+          if (!workspaceReady) {
+            throw new HttpError(
+              `Your .NET lab is still starting with the ${existingSubtype === "mvc" ? "MVC" : "Console"} project. Wait until it is ready, then open the ${dotnetSubtype === "mvc" ? "MVC" : "Console"} lab again.`,
+              409,
+              { code: "SUBTYPE_SWITCH_NOT_READY", currentSubtype: existingSubtype, requestedSubtype: dotnetSubtype, retryable: true },
+            );
+          }
+          await switchSessionSubtype(activeSession, dotnetSubtype);
+          effectiveSubtype = dotnetSubtype;
+          switchedProject = true;
+        }
         return ok({
           sessionId: activeSession.SessionId,
           labId: activeSession.LabId,
@@ -196,8 +227,11 @@ export const sessionsStartHandler = async ({ body, auth }) => {
           remainingSeconds: calculateRemainingSeconds(activeSession.ExpiresAt),
           allocatedCredits: activeSession.AllocatedCredits,
           allocatedDurationMinutes: activeSession.AllocatedDurationMinutes,
-          dotnetSubtype: activeSession.Subtype || null,
-          message: "Reconnected to your running lab session.",
+          dotnetSubtype: effectiveSubtype,
+          switchedProject,
+          message: switchedProject
+            ? `Reconnected to your running lab session and opened the ${effectiveSubtype === "mvc" ? "MVC" : "Console"} project.`
+            : "Reconnected to your running lab session.",
         });
       }
       throw badRequest("You already have an active lab session. Please stop or complete the current session before starting another lab.");
@@ -328,12 +362,8 @@ export const sessionsStartHandler = async ({ body, auth }) => {
       throw unauthorized("Your account could not be found. Please sign in again.");
     }
 
-    let starterAssetKey = null;
-    if (dotnetSubtype === "mvc") {
-      starterAssetKey = "lab-assets/dotnet/mvc/latest.tar.gz";
-    } else if (dotnetSubtype === "console" || dotnetSubtype === "console-snippet") {
-      starterAssetKey = "lab-assets/dotnet/console-snippet/latest.tar.gz";
-    }
+    // Each .NET subtype has its own S3 template (see services/dotnetProjectSwitch.js).
+    const starterAssetKey = dotnetSubtype === "mvc" || dotnetSubtype === "console" ? dotnetStarterKey(dotnetSubtype) : null;
 
     // Generate Session ID & create lab_sessions DB row (Status = STARTING)
     const sessionRecord = createSessionRecord({
@@ -536,17 +566,25 @@ export const sessionsGetHandler = async ({ pathParameters, auth }) => {
     currentStatus = 'EXPIRING_SOON';
     await labSessionRepository.updateSession(sessionId, { Status: 'EXPIRING_SOON' });
   } else if (remainingSeconds <= 0 && ['STARTING', 'RUNNING', 'EXPIRING_SOON'].includes(currentStatus)) {
+    // Token time is over. Stop the container as well: the expiry worker only handles sessions
+    // that are still RUNNING, so a row marked EXPIRED here used to leave its ECS task running.
     currentStatus = 'EXPIRED';
-    await labSessionRepository.updateSession(sessionId, { Status: 'EXPIRED', EndedAt: new Date().toISOString().slice(0, 19).replace('T', ' ') });
+    await expireSession(dbSession).catch(async (err) => {
+      console.warn(`[sessionsGetHandler] Could not expire ${sessionId}: ${err.message}`);
+      await labSessionRepository.updateSession(sessionId, { Status: 'EXPIRED', EndedAt: new Date().toISOString().slice(0, 19).replace('T', ' ') }).catch(() => {});
+    });
   }
 
   let memorySess = await getSession(sessionId);
   let startStage = null;
-  if (isEcsEnabled() && dbSession.TaskArn) {
+  // Fully ended sessions need no ECS lookup (the lab page polls this while it is open).
+  const fullyEnded = ['STOPPED', 'EXPIRED', 'COMPLETED', 'FAILED'].includes(String(currentStatus).toUpperCase());
+  if (isEcsEnabled() && dbSession.TaskArn && !fullyEnded) {
     try {
       const task = await describeTask(dbSession.TaskArn);
       if (!task || task.lastStatus === 'STOPPED') {
         currentStatus = 'STOPPED';
+        await recordEndReason(sessionId, END_REASONS.CONTAINER_STOPPED);
         await labSessionRepository.updateSession(sessionId, { Status: 'STOPPED', EndedAt: new Date() }).catch(() => {});
         await deleteSession(sessionId).catch(() => {});
       } else if (currentStatus === 'STARTING' || memorySess?.status === 'starting') {
@@ -596,6 +634,7 @@ export const sessionsGetHandler = async ({ pathParameters, auth }) => {
       const msg = (ecsCheckErr.message || "").toLowerCase();
       if (msg.includes("not found") || msg.includes("missing") || msg.includes("invalidparameter") || msg.includes("does not exist")) {
         currentStatus = 'STOPPED';
+        await recordEndReason(sessionId, END_REASONS.CONTAINER_STOPPED);
         await labSessionRepository.updateSession(sessionId, { Status: 'STOPPED', EndedAt: new Date() }).catch(() => {});
         await deleteSession(sessionId).catch(() => {});
       }
@@ -610,16 +649,23 @@ export const sessionsGetHandler = async ({ pathParameters, auth }) => {
 
   if (memorySess && !memorySess.dotnetSubtype && dbSession.Subtype) {
     memorySess.dotnetSubtype = dbSession.Subtype;
-    memorySess.starterAssetKey = dbSession.Subtype === "mvc" ? "lab-assets/dotnet/mvc/latest.tar.gz" : "lab-assets/dotnet/console-snippet/latest.tar.gz";
+    memorySess.starterAssetKey = dotnetStarterKey(dbSession.Subtype);
     await saveSession(memorySess).catch(() => {});
   }
 
   // DB state wins for terminal states and for "not ready yet" (no billing before READY).
-  const terminal = ['FAILED', 'STOPPED', 'EXPIRED', 'COMPLETED'].includes(String(currentStatus).toUpperCase());
+  // STOPPING counts too: billing sets it when the tokens run out, while the runtime record may
+  // still say "running" until the container is gone.
+  const terminal = ['FAILED', 'STOPPED', 'EXPIRED', 'COMPLETED', 'STOPPING'].includes(String(currentStatus).toUpperCase());
   const effectiveStatus = (terminal
     ? currentStatus
     : (String(currentStatus).toUpperCase() === 'STARTING' && isEcsEnabled() ? 'starting' : (memorySess?.status || currentStatus || 'RUNNING'))
   ).toLowerCase();
+  // Why it ended (only for ended sessions): the lab page shows the token-expiry dialog only for
+  // TOKENS_EXHAUSTED, never for a manual stop, an idle stop or a network error.
+  const endReason = isTerminalStatus(currentStatus)
+    ? deriveEndReason({ status: currentStatus, endReason: await labSessionRepository.getEndReason?.(sessionId) })
+    : null;
   if (!startStage) {
     if (['running', 'expiring_soon'].includes(effectiveStatus)) startStage = 'READY';
     else if (effectiveStatus === 'starting') startStage = dbSession.TaskArn ? 'PROVISIONING' : 'QUEUED';
@@ -631,6 +677,7 @@ export const sessionsGetHandler = async ({ pathParameters, auth }) => {
     labId: dbSession.LabId,
     status: effectiveStatus,
     Status: currentStatus,
+    endReason,
     stage: startStage,
     warm: Boolean(memorySess?.warm),
     expectedReadySeconds: getExpectedReadySeconds(canonicalLabType(resolveLabAlias(dbSession.LabId))),
@@ -801,6 +848,15 @@ export const sessionsStopHandler = async ({ pathParameters, body, auth }) => {
     throw forbidden("You do not own this session");
   }
 
+  // A manual stop of a live session. A session that already ended (tokens exhausted, idle, ...)
+  // keeps its original reason.
+  // A stop that arrives after the token time is over (e.g. an older page that calls Stop when its
+  // countdown hits zero) is still a token expiry, not a manual stop.
+  if (!isTerminalStatus(dbSession?.Status)) {
+    const tokenTimeOver = dbSession?.ExpiresAt && calculateRemainingSeconds(dbSession.ExpiresAt) <= 0;
+    await recordEndReason(sessionId, tokenTimeOver ? END_REASONS.TOKENS_EXHAUSTED : END_REASONS.USER_STOPPED);
+  }
+
   // 1. Finalize billing (charges partial minutes according to commercial rule)
   let billingResult = null;
   try {
@@ -823,6 +879,7 @@ export const sessionsStopHandler = async ({ pathParameters, body, auth }) => {
   }).catch(() => {});
 
   clearSessionFiles(sessionId, dbSession);
+  mvcRuntime.forget(sessionId); // the MVC app dies with the task
   const stopUserId = dbSession?.UserId || dbSession?.userId;
   const stopLabId = dbSession?.LabId || dbSession?.labId;
   if (stopUserId && stopLabId) {
@@ -946,6 +1003,29 @@ export const sessionsListByUserHandler = async ({
   return ok({ success: false, message: "No active session found" });
 };
 
+/**
+ * Switch a running .NET session between its Console and MVC projects (each keeps its own files;
+ * see services/dotnetProjectSwitch.js). Leaving MVC stops the student's web app first.
+ */
+const switchSessionSubtype = async (dbSession, targetSubtype) => {
+  const sessionId = dbSession.SessionId;
+  if (targetSubtype !== "mvc") {
+    try {
+      const runtimeSession = await getSession(sessionId);
+      if (runtimeSession?.taskArn && runtimeSession.status === "running") {
+        const st = mvcRuntime.stateOf(sessionId);
+        if (!st.operation && ["running", "unreachable", "starting"].includes(st.app.status)) {
+          await mvcRuntime.waitFor(mvcRuntime.stop(runtimeSession), 30000);
+        }
+      }
+    } catch (err) {
+      console.warn(`[switchSessionSubtype] Could not stop the MVC app for ${sessionId}: ${err.message}`);
+    }
+  }
+  mvcRuntime.forget(sessionId);
+  return switchDotnetSubtypeWorkspace(dbSession, targetSubtype);
+};
+
 export const sessionsSwitchSubtypeHandler = async ({ pathParameters, body, auth }) => {
   if (!auth?.userId) throw unauthorized("Authentication required");
   const sessionId = pathParameters?.sessionId || body?.sessionId;
@@ -975,7 +1055,7 @@ export const sessionsSwitchSubtypeHandler = async ({ pathParameters, body, auth 
     throw badRequest("Subtype switching is only supported for .NET labs");
   }
 
-  const result = await switchDotnetSubtypeWorkspace(dbSession, targetSubtype);
+  const result = await switchSessionSubtype(dbSession, targetSubtype);
   return ok(result);
 };
 
@@ -993,11 +1073,22 @@ export const sessionsHeartbeatHandler = async ({ pathParameters, auth }) => {
   if (!(await verifySessionOwnership(dbSession, auth))) throw forbidden("You do not own this session");
 
   const now = new Date().toISOString();
+  // An ended session is reported as such (with why), so the page can react without waiting for
+  // its next status poll.
+  if (isTerminalStatus(dbSession.Status)) {
+    return ok({
+      sessionId,
+      status: String(dbSession.Status).toLowerCase(),
+      ended: true,
+      endReason: deriveEndReason({ status: dbSession.Status, endReason: await labSessionRepository.getEndReason?.(sessionId) }),
+      idleTimeoutMinutes: IDLE_TIMEOUT_MINUTES || null,
+    });
+  }
   const memorySess = await getSession(sessionId);
   if (memorySess) {
     await updateSession(sessionId, { lastHeartbeatAt: now }).catch(() => {});
   }
-  return ok({ sessionId, lastHeartbeatAt: now, idleTimeoutMinutes: IDLE_TIMEOUT_MINUTES || null });
+  return ok({ sessionId, status: String(dbSession.Status || "").toLowerCase(), ended: false, lastHeartbeatAt: now, idleTimeoutMinutes: IDLE_TIMEOUT_MINUTES || null });
 };
 
 const START_STAGES = new Set(["QUEUED", "PROVISIONING", "PULLING", "STARTING", "READY"]);

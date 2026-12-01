@@ -169,7 +169,8 @@ export const expressRoute = (app, route, apiPrefix) => {
       res.setHeader("Access-Control-Allow-Credentials", "true");
 
       if (err instanceof HttpError) {
-        return res.status(err.statusCode).json({ success: false, message: err.message });
+        // extra carries machine-readable details (code, retryable, runId...) the client acts on.
+        return res.status(err.statusCode).json({ ...(err.extra || {}), success: false, message: err.message });
       }
       console.error(err);
       res.status(500).json({ success: false, message: err.message });

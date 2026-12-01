@@ -38,6 +38,8 @@ export const labSchema = z.object({
   containerApiPath: z.string().optional(),
   taskDefinition: z.string().min(1, 'Task Definition is required.'),
   instructions: z.string().optional(),
+  // Owner-managed short description (labs.Description), shown on the lab cards.
+  description: z.string().optional(),
   status: labStatusSchema,
   deletedAt: z.coerce.date().optional(),
   deletedBy: z.string().optional(),

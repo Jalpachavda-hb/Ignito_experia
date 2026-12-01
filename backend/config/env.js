@@ -69,6 +69,18 @@ export const ENV = {
   labBootstrapPresignTtlSeconds: Number(process.env.LAB_BOOTSTRAP_PRESIGN_TTL_SECONDS || 3600),
   executeCommandMaxRetries: Number(process.env.EXECUTE_COMMAND_MAX_RETRIES || 6),
   executeCommandTimeout: Number(process.env.EXECUTE_COMMAND_TIMEOUT || 360000),
+  // One execution time budget for the whole chain (container limit = what the student gets).
+  // The backend waits that long plus a grace period so it never gives up before the container
+  // reports its own timeout. A run request answers within runSyncWaitMs (below the usual 60 s
+  // reverse-proxy timeout); longer runs continue in the background and are polled via GET /runs/:id.
+  runTimeoutMs: Number(process.env.RUN_TIMEOUT_MS || process.env.EXECUTE_COMMAND_TIMEOUT || 360000),
+  runHttpGraceMs: Number(process.env.RUN_HTTP_GRACE_MS || 30000),
+  runSyncWaitMs: Number(process.env.RUN_SYNC_WAIT_MS || 25000),
+  // ASP.NET Core MVC lab. The application port has NO default on purpose: it must be a port the
+  // lab task's security group lets the API server reach (lab config `appPort` wins over this).
+  dotnetMvcAppPort: process.env.DOTNET_MVC_APP_PORT ? Number(process.env.DOTNET_MVC_APP_PORT) : null,
+  dotnetMvcStartTimeoutMs: Number(process.env.DOTNET_MVC_START_TIMEOUT_MS || 90000),
+  mvcPreviewTokenTtl: process.env.MVC_PREVIEW_TOKEN_TTL || "4h",
   executeCommandInitialDelay: Number(process.env.EXECUTE_COMMAND_INITIAL_DELAY || 2000),
   executeCommandMaxDelay: Number(process.env.EXECUTE_COMMAND_MAX_DELAY || 30000),
   executeCommandBackoffFactor: Number(process.env.EXECUTE_COMMAND_BACKOFF_FACTOR || 1.5),

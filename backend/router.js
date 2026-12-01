@@ -29,6 +29,8 @@ import {
   labsGetHandler,
   subLabsHandler,
   labsAdminListHandler,
+  labDetailsHandler,
+  labDetailFileHandler,
 } from "./handlers/labs.js";
 import {
   awsLabsListHandler,
@@ -50,6 +52,14 @@ import {
   sessionsSwitchSubtypeHandler,
 } from "./handlers/sessions.js";
 import { runsCreateHandler, runsGetHandler, runLegacyHandler } from "./handlers/runs.js";
+import {
+  mvcBuildHandler,
+  mvcRunHandler,
+  mvcStopHandler,
+  mvcStatusHandler,
+  mvcLogsHandler,
+  mvcPreviewHandler,
+} from "./handlers/mvc.js";
 import {
   filesListHandler,
   filesContentHandler,
@@ -209,6 +219,9 @@ export const ROUTES = [
   { method: "POST", path: "/aws-labs/sessions/:sessionId/extend", handler: awsLabsExtendHandler, auth: true },
   { method: "DELETE", path: "/aws-labs/sessions/:sessionId", handler: awsLabsEndHandler, auth: true },
   { method: "GET", path: "/labs/:labId", handler: labsGetHandler, auth: true },
+  // Owner-managed lab details (Read More modal). Read-only here; managed in the Owner Platform.
+  { method: "GET", path: "/labs/:labId/details", handler: labDetailsHandler, auth: true },
+  { method: "GET", path: "/labs/:labId/details/files/:fileId", handler: labDetailFileHandler, auth: true },
   { method: "GET", path: "/sub-labs", handler: subLabsHandler, auth: true },
   
   { method: "GET", path: "/admin/runtime-types", handler: runtimeTypesListHandler, auth: true },
@@ -271,6 +284,14 @@ export const ROUTES = [
     handler: sessionsStopHandler,
     auth: true,
   },
+
+  // ASP.NET Core MVC lab: Build / Run / Stop / status / logs / preview link (handlers/mvc.js)
+  { method: "POST", path: "/lab-sessions/:sessionId/mvc/build", handler: mvcBuildHandler, auth: true },
+  { method: "POST", path: "/lab-sessions/:sessionId/mvc/run", handler: mvcRunHandler, auth: true },
+  { method: "POST", path: "/lab-sessions/:sessionId/mvc/stop", handler: mvcStopHandler, auth: true },
+  { method: "GET", path: "/lab-sessions/:sessionId/mvc/status", handler: mvcStatusHandler, auth: true },
+  { method: "GET", path: "/lab-sessions/:sessionId/mvc/logs", handler: mvcLogsHandler, auth: true },
+  { method: "GET", path: "/lab-sessions/:sessionId/mvc/preview", handler: mvcPreviewHandler, auth: true },
 
   { method: "POST", path: "/runs", handler: runsCreateHandler, auth: true },
   { method: "GET", path: "/runs/:runId", handler: runsGetHandler, auth: true },

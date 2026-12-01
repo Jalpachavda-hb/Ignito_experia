@@ -7,6 +7,7 @@ import { Loader2 } from 'lucide-react'
 import { type Lab, labSchema } from '../data/schema'
 import { useCreateLabMutation, useUpdateLabMutation, useRuntimeTypesQuery } from '../data/api'
 import { cn } from '@/lib/utils'
+import { LabDetailsSection } from '../lab-details/lab-details-section'
 
 
 
@@ -86,7 +87,10 @@ export function LabActionDialog({ currentRow, mode, open, onOpenChange }: LabAct
   const onSubmit = async (values: LabFormOutput) => {
     try {
       if (isEdit && currentRow) {
-        await updateMutation.mutateAsync({ labId: currentRow.id, payload: values })
+        // The short description is saved by the Lab Details section; leaving it out here keeps
+        // the two saves independent (the backend keeps the stored description).
+        const { description: _description, ...configuration } = values
+        await updateMutation.mutateAsync({ labId: currentRow.id, payload: configuration })
       } else {
         await createMutation.mutateAsync(values)
       }
@@ -147,10 +151,12 @@ export function LabActionDialog({ currentRow, mode, open, onOpenChange }: LabAct
                   <input type="number" {...form.register('displayOrder', { valueAsNumber: true })} className={inputCls()} />
                 </Field>
               </div>
-              <Field label="Description">
-                <textarea {...form.register('description')} placeholder="Lab description..." rows={3}
-                  className={cn(inputCls(), 'resize-none')} />
-              </Field>
+              {!isEdit && (
+                <Field label="Short Description">
+                  <textarea {...form.register('description')} placeholder="Shown on the lab card. Detailed content and files can be added after the lab is created." rows={3}
+                    className={cn(inputCls(), 'resize-none')} />
+                </Field>
+              )}
             </section>
 
             <section className="space-y-4">
@@ -209,6 +215,13 @@ export function LabActionDialog({ currentRow, mode, open, onOpenChange }: LabAct
               </Field>
             </section>
           </form>
+
+          {/* Separate from the lab form: saved on its own, never changes price or runtime settings. */}
+          {isEdit && currentRow && (
+            <div className="mt-6">
+              <LabDetailsSection labId={currentRow.id} />
+            </div>
+          )}
         </div>
 
         <div className="p-6 border-t border-border flex items-center justify-end gap-3">

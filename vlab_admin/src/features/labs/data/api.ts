@@ -40,6 +40,7 @@ const mapApiToFrontendLab = (apiLab: any): Lab => {
     containerApiPath: apiLab.containerApiPath || '',
     taskDefinition: apiLab.taskDefinition || apiLab.dockerImage || 'ubuntu:latest',
     instructions: apiLab.instructions || '',
+    description: apiLab.description || '',
     status: apiLab.status || 'active',
     deletedAt: apiLab.deletedAt ? new Date(apiLab.deletedAt) : undefined,
     deletedBy: apiLab.deletedBy || '',

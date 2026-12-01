@@ -34,7 +34,8 @@ const mapLabToPayload = (lab: Partial<Lab>) => ({
   baseTokenPrice: lab.baseTokenPrice != null ? Number(lab.baseTokenPrice) : 100,
   complexity: lab.complexity || '',
   category: lab.category || '',
-  description: lab.description || '',
+  // Omitted when undefined (lab edit): the backend then keeps the stored short description.
+  ...(lab.description !== undefined ? { description: lab.description || '' } : {}),
   runtimeType: lab.runtimeType || 'ide',
   runtimePort: lab.runtimePort || null,
   runtimePath: lab.runtimePath || '',

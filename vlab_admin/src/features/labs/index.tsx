@@ -11,6 +11,8 @@ import { LabsKanban } from './components/labs-kanban'
 import { LabsProvider, useLabs } from './context/labs-context'
 import { LabDetailsDrawer } from './components/lab-details-drawer'
 import { useLabsQuery } from './data/api'
+import { LabDetailsModal } from '@/components/lab-details/lab-details-modal'
+import { Badge } from '@/components/ui/badge'
 
 function LabsViewContent() {
   const { dialogOpen, setDialogOpen, currentRow, setCurrentRow } = useLabs()
@@ -96,6 +98,24 @@ function LabsViewContent() {
           </div>
         )}
       </Main>
+
+      {currentRow && (
+        <LabDetailsModal
+          key={`read-more-${currentRow.id}`}
+          labId={currentRow.id}
+          title={currentRow.title}
+          subtitle={currentRow.subtitle || undefined}
+          open={dialogOpen === 'readMore'}
+          onOpenChange={handleDialogChange}
+          headerExtra={
+            <div className='flex flex-wrap items-center gap-2 pt-2 text-xs text-muted-foreground'>
+              <Badge variant='outline' className='capitalize'>{currentRow.category || 'Development'}</Badge>
+              <span>{Intl.NumberFormat('en-US').format(currentRow.credits || 0)} credits</span>
+              <span>• {currentRow.durationMinutes} Minutes</span>
+            </div>
+          }
+        />
+      )}
 
       {currentRow && (
         <LabDetailsDrawer

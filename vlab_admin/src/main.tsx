@@ -9,6 +9,7 @@ import {
 import { RouterProvider, createRouter } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
+import { registerLogoutCleanup } from '@/lib/client-session-cleanup'
 import { handleServerError } from '@/lib/handle-server-error'
 import { DirectionProvider } from './context/direction-provider'
 import { FontProvider } from './context/font-provider'
@@ -71,6 +72,9 @@ const queryClient = new QueryClient({
     },
   }),
 })
+
+// Sign-out / account switch: no cached query of the previous account may be shown to the next.
+registerLogoutCleanup(() => queryClient.clear())
 
 // Auto-recover from deployment chunk hash mismatches (stale cache)
 if (typeof window !== 'undefined') {

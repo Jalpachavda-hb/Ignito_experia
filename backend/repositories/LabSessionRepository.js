@@ -96,6 +96,36 @@ class LabSessionRepository {
     return await this.getSessionById(sessionId, db);
   }
 
+  /**
+   * Record why the session ended. First writer wins (a later, less specific stop such as the
+   * ECS-task check never overwrites "tokens exhausted"). Best effort: a database without the
+   * EndReason column yet must never break a stop, so errors are swallowed and false is returned.
+   */
+  async setEndReason(sessionId, reason, db = pool) {
+    if (!sessionId || !reason) return false;
+    try {
+      const [res] = await db.query(
+        `UPDATE lab_sessions SET EndReason = ? WHERE SessionId = ? AND (EndReason IS NULL OR EndReason = '')`,
+        [String(reason).slice(0, 32), sessionId]
+      );
+      return Boolean(res?.affectedRows);
+    } catch (err) {
+      console.warn(`[LabSessionRepository] Could not record end reason for ${sessionId}: ${err.message}`);
+      return false;
+    }
+  }
+
+  /** Stored end reason, or null (also when the EndReason column does not exist yet). */
+  async getEndReason(sessionId, db = pool) {
+    if (!sessionId) return null;
+    try {
+      const [rows] = await db.query(`SELECT EndReason FROM lab_sessions WHERE SessionId = ?`, [sessionId]);
+      return rows?.[0]?.EndReason || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   async extendSession({ sessionId, additionalCredits, additionalMinutes, newExpiresAt }, db = pool) {
     await db.query(
       `UPDATE lab_sessions

@@ -4,6 +4,12 @@ import studentLabTokenTransactionRepository from "../repositories/StudentLabToke
 import labTokenUsageRepository from "../repositories/LabTokenUsageRepository.js";
 import notificationService from "./NotificationService.js";
 import runtimeStopService from "./RuntimeStopService.js";
+import labSessionRepository from "../repositories/LabSessionRepository.js";
+import { END_REASONS } from "../lib/sessionEndReason.js";
+
+// Token exhaustion is the reason the lab page shows ("your tokens have expired"). Best effort.
+const markTokensExhausted = (sessionId) =>
+  Promise.resolve(labSessionRepository.setEndReason?.(sessionId, END_REASONS.TOKENS_EXHAUSTED)).catch(() => false);
 
 class UsageBillingService {
   async billSession(sessionId) {
@@ -94,6 +100,7 @@ class UsageBillingService {
           await connection.commit();
           connection.release();
 
+          await markTokensExhausted(sessionId);
           notificationService.emitTokenExhausted({
             tenantId: session.TenantId,
             studentId,
@@ -132,6 +139,7 @@ class UsageBillingService {
         await connection.commit();
         connection.release();
 
+        await markTokensExhausted(sessionId);
         notificationService.emitTokenExhausted({
           tenantId: session.TenantId,
           studentId,
@@ -254,6 +262,7 @@ class UsageBillingService {
       }
 
       if (zeroBalanceExhausted) {
+        await markTokensExhausted(sessionId);
         notificationService.emitTokenExhausted({
           tenantId: session.TenantId,
           studentId,

@@ -11,7 +11,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Clock, Database, Server } from 'lucide-react'
+import { BookOpen, Clock, Database, Server } from 'lucide-react'
 
 interface LabsKanbanProps {
   data: Lab[]
@@ -20,7 +20,7 @@ interface LabsKanbanProps {
 export function LabsKanban({ data }: LabsKanbanProps) {
   const { setDialogOpen, setCurrentRow } = useLabs()
 
-  const handleAction = (lab: Lab, action: 'view' | 'edit' | 'delete') => {
+  const handleAction = (lab: Lab, action: 'view' | 'readMore' | 'edit' | 'delete') => {
     setCurrentRow(lab)
     setDialogOpen(action)
   }
@@ -55,12 +55,16 @@ export function LabsKanban({ data }: LabsKanbanProps) {
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem onClick={() => handleAction(lab, 'view')}>View Details</DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => handleAction(lab, 'readMore')}>Read More</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
             <CardTitle className="text-base leading-tight">{lab.title}</CardTitle>
             {lab.subtitle && (
               <p className="text-xs text-muted-foreground mt-1 line-clamp-1">{lab.subtitle}</p>
+            )}
+            {lab.description && (
+              <p className="text-xs text-muted-foreground mt-2 line-clamp-3" title={lab.description}>{lab.description}</p>
             )}
           </CardHeader>
           <CardContent className="p-4 pt-2 flex-1 flex flex-col justify-end">
@@ -78,6 +82,16 @@ export function LabsKanban({ data }: LabsKanbanProps) {
                 <span>{lab.credits} credits</span>
               </div>
             </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-3 h-8 w-full text-xs"
+              onClick={() => handleAction(lab, 'readMore')}
+            >
+              <BookOpen className="mr-1.5 h-3.5 w-3.5" />
+              Read More
+            </Button>
           </CardContent>
         </Card>
       ))}

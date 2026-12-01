@@ -223,6 +223,8 @@ async function ensureLabSessionsTableAndColumns(connection) {
     { name: 'LowTokenWarningSent', ddl: 'ADD COLUMN `LowTokenWarningSent` TINYINT(1) NOT NULL DEFAULT 0' },
     { name: 'BillingLockUntil', ddl: 'ADD COLUMN `BillingLockUntil` DATETIME NULL' },
     { name: 'BillingWorkerId', ddl: 'ADD COLUMN `BillingWorkerId` VARCHAR(100) NULL' },
+    // Why the session ended (lib/sessionEndReason.js). Nullable, additive; see database/028.
+    { name: 'EndReason', ddl: 'ADD COLUMN `EndReason` VARCHAR(32) NULL' },
   ];
 
   for (const { name, ddl } of columnsToAdd) {

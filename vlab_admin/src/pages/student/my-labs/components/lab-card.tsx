@@ -54,6 +54,8 @@ export function LabCard({ lab, viewMode = 'grid', onStart, onResume, onStop, onD
   const accessLabel = lab.accessLabel || (accessType === 'university' ? 'University' : accessType === 'personal' ? 'Personal' : null);
 
   const name = lab.title || lab.name || 'Unnamed Lab';
+  // Owner-managed short description only; no placeholder text when it is missing.
+  const shortDescription = String(lab.description || '').trim();
   const rawImage = lab.logo || lab.image || lab.icon || null;
   const imageUrl = rawImage ? (rawImage.startsWith('http') || rawImage.startsWith('data:') || rawImage.startsWith('/') ? rawImage : `/${rawImage}`) : null;
   const theme = getTheme(labId || name);
@@ -153,9 +155,11 @@ export function LabCard({ lab, viewMode = 'grid', onStart, onResume, onStop, onD
                 </div>
               )}
               <h3 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white leading-tight">{name}</h3>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mt-2 line-clamp-2">
-                {lab.description || 'Learn and explore various concepts through this interactive lab environment.'}
-              </p>
+              {shortDescription && (
+                <p className="text-sm text-slate-500 dark:text-slate-400 mt-2 line-clamp-2" title={shortDescription}>
+                  {shortDescription}
+                </p>
+              )}
             </div>
             {isStatusVisible && (
               <div className="hidden sm:block">
@@ -218,8 +222,9 @@ export function LabCard({ lab, viewMode = 'grid', onStart, onResume, onStop, onD
                 )}
               </Button>
             )}
-            <Button onClick={() => onDetails?.(lab.id)} variant="ghost" className="w-full text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white">
-              View Details
+            <Button onClick={() => onDetails?.(labId)} variant="ghost" className="w-full text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white">
+              <BookOpen className="w-3.5 h-3.5 mr-1" />
+              Read More
             </Button>
           </div>
         </div>
@@ -321,9 +326,13 @@ export function LabCard({ lab, viewMode = 'grid', onStart, onResume, onStop, onD
           {name}
         </h3>
 
-        <p className="text-[13px] text-slate-500 dark:text-slate-400 line-clamp-2 mb-4 leading-relaxed">
-          {lab.description || 'Learn and explore various concepts through this interactive lab environment.'}
-        </p>
+        {shortDescription ? (
+          <p className="text-[13px] text-slate-500 dark:text-slate-400 line-clamp-2 mb-4 leading-relaxed" title={shortDescription}>
+            {shortDescription}
+          </p>
+        ) : (
+          <div className="mb-2" />
+        )}
 
         {!isRunning && hasTokens && (
           <div className="mt-auto mb-3 flex flex-wrap items-center justify-between gap-1.5 text-xs py-2 px-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/60">
@@ -412,6 +421,17 @@ export function LabCard({ lab, viewMode = 'grid', onStart, onResume, onStop, onD
                 <ArrowRight className="w-4 h-4 text-current" />
               </>
             )}
+          </Button>
+        )}
+        {onDetails && (
+          <Button
+            type="button"
+            onClick={() => onDetails(labId)}
+            variant="ghost"
+            className="w-full h-8 -mt-1 text-xs font-semibold text-slate-500 hover:text-slate-900 dark:hover:text-white"
+          >
+            <BookOpen className="w-3.5 h-3.5 mr-1" />
+            Read More
           </Button>
         )}
       </CardFooter>

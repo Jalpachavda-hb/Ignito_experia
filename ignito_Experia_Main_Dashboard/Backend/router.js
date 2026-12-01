@@ -1,5 +1,15 @@
 import express from "express";
-import { authMiddleware, internalServiceAuthMiddleware } from "./middleware/auth.js";
+import { authMiddleware, internalServiceAuthMiddleware, requireOwner } from "./middleware/auth.js";
+import {
+  ownerGetLabDetailsHandler,
+  ownerSaveLabDetailsHandler,
+  ownerUploadLabFilesHandler,
+  ownerReplaceLabFileHandler,
+  ownerDeleteLabFileHandler,
+  ownerDownloadLabFileHandler,
+  internalGetLabDetailsHandler,
+  internalDownloadLabFileHandler,
+} from "./handlers/labDetails.js";
 import { loginHandler, meHandler, getProfileHandler, updateProfileHandler } from "./handlers/auth.js";
 
 import {
@@ -65,12 +75,26 @@ export function setupRoutes(app, apiPrefix) {
   router.get("/admin/users", authMiddleware, usersListHandler);
 
   // ── Labs (Owner — full CRUD) ─────────────────────────────────
+  // Writes are owner-only: this backend also issues TENANT_ADMIN tokens (see requireOwner).
   router.get("/admin/labs", authMiddleware, labsAdminListHandler);
-  router.post("/admin/labs", authMiddleware, createLabHandler);
+  router.post("/admin/labs", authMiddleware, requireOwner, createLabHandler);
   router.get("/admin/labs/:labId", authMiddleware, labsGetHandler);
-  router.put("/admin/labs/:labId", authMiddleware, updateLabHandler);
-  router.patch("/admin/labs/:labId/status", authMiddleware, updateLabStatusHandler);
-  router.delete("/admin/labs/:labId", authMiddleware, deleteLabHandler);
+  router.put("/admin/labs/:labId", authMiddleware, requireOwner, updateLabHandler);
+  router.patch("/admin/labs/:labId/status", authMiddleware, requireOwner, updateLabStatusHandler);
+  router.delete("/admin/labs/:labId", authMiddleware, requireOwner, deleteLabHandler);
+
+  // ── Lab Details (Owner-managed description, Markdown content, supporting files) ──
+  // Independent of lab pricing: saving details never changes BaseTokenPrice or runtime config.
+  router.get("/admin/labs/:labId/details", authMiddleware, requireOwner, ownerGetLabDetailsHandler);
+  router.put("/admin/labs/:labId/details", authMiddleware, requireOwner, ownerSaveLabDetailsHandler);
+  router.post("/admin/labs/:labId/details/files", authMiddleware, requireOwner, ownerUploadLabFilesHandler);
+  router.put("/admin/labs/:labId/details/files/:fileId", authMiddleware, requireOwner, ownerReplaceLabFileHandler);
+  router.delete("/admin/labs/:labId/details/files/:fileId", authMiddleware, requireOwner, ownerDeleteLabFileHandler);
+  router.get("/admin/labs/:labId/details/files/:fileId", authMiddleware, requireOwner, ownerDownloadLabFileHandler);
+
+  // Read access for the student backend (students and tenant admins are authorised there).
+  router.get("/internal/labs/:labId/details", internalServiceAuthMiddleware, internalGetLabDetailsHandler);
+  router.get("/internal/labs/:labId/details/files/:fileId", internalServiceAuthMiddleware, internalDownloadLabFileHandler);
 
   // Public labs (for university catalog browsing — no auth required)
   router.get("/labs", labsListHandler);

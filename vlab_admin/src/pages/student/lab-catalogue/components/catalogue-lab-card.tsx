@@ -2,7 +2,7 @@ import React from 'react';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Clock, Database, Flame, CreditCard, MonitorPlay } from 'lucide-react';
+import { Clock, Database, Flame, CreditCard, MonitorPlay, BookOpen } from 'lucide-react';
 import { Lab } from '../../my-labs/types';
 
 interface CatalogueLabCardProps {
@@ -20,6 +20,7 @@ export function CatalogueLabCard({
 }: CatalogueLabCardProps) {
   const labId = lab.id || lab.labId || lab.LabId || lab.labCode || lab.LabCode || lab._id || '';
   const name = lab.title || lab.name || 'Unnamed Lab';
+  const shortDescription = String(lab.description || '').trim();
   const imageUrl = lab.logo || lab.image || lab.icon || null;
   const time = lab.durationMinutes || lab.duration || 60;
   const credits = lab.credits || 0;
@@ -54,6 +55,12 @@ export function CatalogueLabCard({
           </div>
         </div>
 
+        {shortDescription && (
+          <p className="text-[12px] text-slate-500 line-clamp-2 leading-relaxed" title={shortDescription}>
+            {shortDescription}
+          </p>
+        )}
+
         {/* Middle Row: Meta Info */}
         <div className="flex items-center justify-between text-[11px] sm:text-[12px] font-medium text-slate-500 bg-slate-50/80 px-3 py-2 rounded-xl border border-slate-100">
           <div className="flex items-center gap-1.5 whitespace-nowrap">
@@ -81,6 +88,20 @@ export function CatalogueLabCard({
           <CreditCard className="w-4 h-4 shrink-0" />
           <span className="truncate">Purchase Tokens</span>
         </Button>
+        {onDetails && (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDetails(String(labId));
+            }}
+            className="w-full h-8 mt-1.5 text-xs font-semibold text-slate-500 hover:text-slate-900"
+          >
+            <BookOpen className="w-3.5 h-3.5 mr-1" />
+            Read More
+          </Button>
+        )}
       </div>
     </Card>
   );

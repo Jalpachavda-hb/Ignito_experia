@@ -178,6 +178,47 @@ export const fetchLabDetails = async (labId) => {
   return executeRequest(API_PATHS.LABS.GET_LAB_DETAILS(labId), { auth: true });
 };
 
+/** Owner-managed lab details (short description, Markdown content, supporting files). */
+export const fetchOwnerLabDetails = async (labId) => {
+  return executeRequest(`/labs/${encodeURIComponent(labId)}/details`, { auth: true });
+};
+
+/**
+ * One supporting lab file as a Blob (authenticated; files are never public URLs).
+ * Not through executeRequest: that parses non-JSON bodies as text, which corrupts PDFs.
+ */
+export const fetchLabDetailFileBlob = async (labId, fileId, { inline = false } = {}) => {
+  const cleanBase = BASE_URL.replace(/\/+$/, '');
+  const url = `${cleanBase}/labs/${encodeURIComponent(labId)}/details/files/${encodeURIComponent(fileId)}${inline ? '?inline=1' : ''}`;
+  const send = (token) =>
+    fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(currentLmsToken() ? { 'X-Lms-Token': currentLmsToken() } : {}),
+      },
+    });
+  let response = await send(currentAccessToken());
+  if (response.status === 401) {
+    const newToken = await refreshSession(cleanBase).catch(() => null);
+    if (newToken) response = await send(newToken);
+  }
+  if (!response.ok) {
+    let message = `Could not download the file (status ${response.status})`;
+    try {
+      const payload = await response.json();
+      if (payload?.message) message = payload.message;
+    } catch {
+      /* not JSON */
+    }
+    const err = new Error(message);
+    err.status = response.status;
+    throw err;
+  }
+  return response.blob();
+};
+
 export const fetchLabSessionStatus = async (sessionId) => {
   return executeRequest(API_PATHS.LAB_SESSIONS.GET_SESSION_STATUS(sessionId), { auth: true });
 };
@@ -209,15 +250,25 @@ export const fetchStudentLabAccess = async (refresh = false) => {
   });
 };
 
-export const fetchFiles = async (sessionId, forceFresh = true) => {
-  const key = String(sessionId || '');
+// options.refresh: ask the backend to re-list the lab container (Refresh button, after a run);
+// otherwise the backend serves its cached workspace tree.
+export const fetchFiles = async (sessionId, forceFresh = true, options = {}) => {
+  const refresh = Boolean(options && options.refresh);
+  // shared: false = never join a request that started earlier. Used right after a create /
+  // upload / save: a list requested before that write would not contain it.
+  const shared = !(options && options.shared === false);
+  const key = `${String(sessionId || '')}:${refresh ? 'r' : ''}`;
   const running = filesInFlight.get(key);
-  if (running) return running;
+  if (running && shared) return running;
 
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), FILES_REQUEST_TIMEOUT_MS) : null;
+  const params = {
+    ...(forceFresh ? { t: Date.now() } : {}),
+    ...(refresh ? { refresh: '1' } : {}),
+  };
   const request = executeRequest(API_PATHS.IDE.GET_FILES, {
-    params: forceFresh ? { t: Date.now() } : undefined,
+    params: Object.keys(params).length ? params : undefined,
     headers: {
       'x-session-id': sessionId,
       'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -233,12 +284,12 @@ export const fetchFiles = async (sessionId, forceFresh = true) => {
         timeoutErr.retryable = true;
         throw timeoutErr;
       }
-      if (err?.status === 503) err.retryable = true;
+      if (err?.status === 503 || err?.status === 502) err.retryable = true;
       throw err;
     })
     .finally(() => {
       if (timer) clearTimeout(timer);
-      filesInFlight.delete(key);
+      if (filesInFlight.get(key) === request) filesInFlight.delete(key);
     });
   filesInFlight.set(key, request);
   return request;
@@ -254,6 +305,11 @@ export const fetchFileContent = async (path, sessionId, forceFresh = true) => {
     },
     auth: true,
   });
+};
+
+// Status/result of one run (long runs answer 202 RUNNING first and are polled here).
+export const fetchRunStatus = async (runId) => {
+  return executeRequest(`/runs/${encodeURIComponent(runId)}`, { auth: true });
 };
 
 export const fetchAndroidBuildStatus = async (sessionId, offset) => {
