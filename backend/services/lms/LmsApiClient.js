@@ -13,8 +13,8 @@ function sleep(ms) {
 class LmsApiClient {
   /**
    * Authenticated LMS POST.
-   * The student SSO token is sent first when this request has one.
-   * A rejected student token falls back to the tenant Auth0 M2M credential.
+   * The student's LMS JWT (from SSO) is the credential.
+   * A rejected student token falls back to the M2M credential only when one is configured.
    */
   async post({ tenantId, url, data, correlationId, bearerToken }) {
     if (!url) {
@@ -43,9 +43,16 @@ class LmsApiClient {
       } catch (err) {
         const canFallBack = err instanceof LmsApiError &&
           ["LMS_AUTHENTICATION_FAILED", "LMS_API_UNAUTHORIZED"].includes(err.code);
-        if (!canFallBack) throw err;
+        if (!canFallBack || !lmsTokenService.isConfigured()) throw err;
         console.warn(`[LmsApiClient] Student token ${err.code}. Retrying with M2M. correlationId=${cid}`);
       }
+    }
+
+    if (!lmsTokenService.isConfigured()) {
+      throw new LmsApiError(
+        "LMS_AUTHENTICATION_FAILED",
+        "No LMS student token for this request. The student must open Experia from the LMS again."
+      );
     }
 
     let token;

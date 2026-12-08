@@ -1,10 +1,8 @@
 export const LMS_PROVIDER_CONFIG = Object.freeze({
   provider: "GTU_LMS",
 
-  authType: "AUTH0_M2M",
-
-  auth0Domain:
-    process.env.LMS_AUTH0_DOMAIN,
+  // Student calls send the student's LMS JWT. M2M (client_credentials) is optional.
+  authType: process.env.LMS_TOKEN_ENDPOINT ? "STUDENT_JWT_WITH_M2M" : "STUDENT_JWT",
 
   tokenEndpoint:
     process.env.LMS_TOKEN_ENDPOINT,
