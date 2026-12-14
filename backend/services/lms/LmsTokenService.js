@@ -19,12 +19,30 @@ class LmsTokenService {
     this.redis = redis;
   }
 
+  /**
+   * Optional machine-to-machine credential (client_credentials). The LMS now signs in students with
+   * its own JWT, and that token is what LMS API calls send; M2M is used only when all three of
+   * LMS_TOKEN_ENDPOINT, LMS_M2M_CLIENT_ID and LMS_M2M_CLIENT_SECRET are set.
+   */
+  isConfigured() {
+    return Boolean(
+      LMS_PROVIDER_CONFIG.tokenEndpoint &&
+      process.env.LMS_M2M_CLIENT_ID &&
+      process.env.LMS_M2M_CLIENT_SECRET
+    );
+  }
+
   getCacheKey(tenantId) {
     const safeTenant = String(tenantId || "default").trim();
     return `lms:token:${safeTenant}:${LMS_PROVIDER_CONFIG.provider}`;
   }
 
   async getAccessToken(tenantId) {
+    if (!this.isConfigured()) {
+      const error = new Error("LMS_M2M_NOT_CONFIGURED");
+      error.code = "LMS_M2M_NOT_CONFIGURED";
+      throw error;
+    }
     const cacheKey =
       this.getCacheKey(tenantId);
 
@@ -77,7 +95,7 @@ class LmsTokenService {
   ) {
     const secret =
       await lmsSecretProvider.getClientSecret();
-    console.log(`[LmsTokenService] Requesting Auth0 M2M Token for tenant: ${tenantId}...`);
+    console.log(`[LmsTokenService] Requesting LMS M2M token for tenant: ${tenantId}...`);
 
     const response =
       await axios.post(
