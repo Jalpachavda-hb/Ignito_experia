@@ -11,10 +11,20 @@ const ACTIVITY_EVENTS = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchst
  * Sends POST /lab-sessions/:id/heartbeat every 60 s while the tab is visible and the student
  * has interacted recently, so the backend can stop labs nobody is using.
  * Returns `idleWarning` = minutes left before an idle stop (null when not close or not enabled).
+ * `onSessionEnded` is called when the backend answers that the session has already ended (the
+ * caller confirms it with a status check before telling the student).
  */
-export function useLabHeartbeat(sessionId?: string | null, idleTimeoutMinutes?: number | null) {
+export function useLabHeartbeat(
+  sessionId?: string | null,
+  idleTimeoutMinutes?: number | null,
+  onSessionEnded?: () => void,
+) {
   const lastActivityRef = useRef(0)
   const [idleWarning, setIdleWarning] = useState<number | null>(null)
+  const onEndedRef = useRef(onSessionEnded)
+  useEffect(() => {
+    onEndedRef.current = onSessionEnded
+  })
 
   useEffect(() => {
     if (!sessionId) return
@@ -31,9 +41,13 @@ export function useLabHeartbeat(sessionId?: string | null, idleTimeoutMinutes?: 
       const idleMs = Date.now() - lastActivityRef.current
       if (idleMs <= ACTIVE_WINDOW_MS) {
         lastBeatAt = Date.now()
-        sendLabHeartbeat(sessionId).catch(() => {
-          /* best effort */
-        })
+        sendLabHeartbeat(sessionId)
+          .then((res: { ended?: boolean } | null) => {
+            if (res?.ended) onEndedRef.current?.()
+          })
+          .catch(() => {
+            /* best effort */
+          })
       }
       if (idleTimeoutMinutes) {
         // The backend stops the lab idleTimeoutMinutes after the last heartbeat.

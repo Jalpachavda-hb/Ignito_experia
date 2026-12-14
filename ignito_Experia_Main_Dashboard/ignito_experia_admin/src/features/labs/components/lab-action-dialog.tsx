@@ -172,7 +172,7 @@ export function LabActionDialog({ currentRow, mode, open, onOpenChange }: LabAct
                     <option value="">Select Runtime</option>
                     {runtimeTypes.length > 0
                       ? runtimeTypes.map(rt => <option key={rt.value} value={rt.value}>{rt.label}</option>)
-                      : ['ide', 'terminal', 'jupyter'].map(v => (
+                      : ['ide', 'web', 'terminal', 'jupyter'].map(v => (
                         <option key={v} value={v}>{v.charAt(0).toUpperCase() + v.slice(1)}</option>
                       ))
                     }

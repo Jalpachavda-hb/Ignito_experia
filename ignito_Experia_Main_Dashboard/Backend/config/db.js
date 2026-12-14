@@ -167,6 +167,7 @@ export async function verifyDbConnection() {
     await conn.query(`
       INSERT IGNORE INTO \`runtime_types\` (\`Value\`, \`Label\`) VALUES
           ('ide',        'IDE'),
+          ('web',        'Web / IDE'),
           ('terminal',   'Terminal'),
           ('jupyter',    'Jupyter Notebook');
     `);

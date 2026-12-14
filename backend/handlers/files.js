@@ -16,16 +16,33 @@ import { readFromContainer, readBinaryFromContainer } from "../services/containe
 import { validateFile } from "../utils/validation.js";
 
 const languageFromPath = (filePath) => {
-  if (filePath.endsWith(".py")) return "python";
-  if (filePath.endsWith(".js") || filePath.endsWith(".jsx")) return "javascript";
-  if (filePath.endsWith(".java")) return "java";
-  if (filePath.endsWith(".cshtml") || filePath.endsWith(".razor")) return "razor";
-  if (filePath.endsWith(".cs")) return "csharp";
-  if (filePath.endsWith(".html")) return "html";
-  if (filePath.endsWith(".css")) return "css";
-  if (filePath.endsWith(".json")) return "json";
-  if (filePath.endsWith(".xml")) return "xml";
-  if (filePath.endsWith(".sh")) return "shell";
+  const lower = String(filePath || "").toLowerCase();
+  const base = lower.split("/").pop() || "";
+  if (base === "dockerfile" || base.startsWith("dockerfile.")) return "dockerfile";
+  if (base === "jenkinsfile") return "groovy";
+  if (base === "makefile") return "makefile";
+  if (lower.endsWith(".py")) return "python";
+  if (lower.endsWith(".js") || lower.endsWith(".jsx") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) return "javascript";
+  if (lower.endsWith(".ts") || lower.endsWith(".tsx")) return "typescript";
+  if (lower.endsWith(".java")) return "java";
+  if (lower.endsWith(".c") || lower.endsWith(".h")) return "c";
+  if (lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".cxx") || lower.endsWith(".hpp")) return "cpp";
+  if (lower.endsWith(".php")) return "php";
+  if (lower.endsWith(".dart")) return "dart";
+  if (lower.endsWith(".r")) return "r";
+  if (lower.endsWith(".m")) return "matlab";
+  if (lower.endsWith(".cshtml") || lower.endsWith(".razor")) return "razor";
+  if (lower.endsWith(".cs")) return "csharp";
+  if (lower.endsWith(".html")) return "html";
+  if (lower.endsWith(".css") || lower.endsWith(".scss")) return "css";
+  if (lower.endsWith(".json")) return "json";
+  if (lower.endsWith(".xml")) return "xml";
+  if (lower.endsWith(".yml") || lower.endsWith(".yaml")) return "yaml";
+  if (lower.endsWith(".tf") || lower.endsWith(".tfvars") || lower.endsWith(".hcl")) return "hcl";
+  if (lower.endsWith(".sql")) return "sql";
+  if (lower.endsWith(".groovy")) return "groovy";
+  if (lower.endsWith(".ini") || lower.endsWith(".conf") || lower.endsWith(".cfg")) return "ini";
+  if (lower.endsWith(".sh") || lower.endsWith(".bash") || lower.endsWith(".zsh") || lower.endsWith(".bats")) return "shell";
   return "plaintext";
 };
 

@@ -317,3 +317,29 @@ test("failed bootstrap: state FAILED with the error, lock released, saves still 
   );
   assert.equal(container.size, 0);
 });
+
+test("generic javac failed error preserves detailed stderr/syntaxError diagnostics", async () => {
+  reset();
+  ready("j1", { labId: "agile-lab", labType: "agilemethodology" });
+  fake.executeHandler = (_q, res) =>
+    reply(res, {
+      success: false,
+      output: "",
+      error: "javac failed",
+      stderr: "test.java:63: error: unclosed string literal",
+      exitCode: 1,
+    });
+  const res = await runsCreateHandler({
+    auth,
+    body: {
+      sessionId: "j1",
+      path: "/workspace/test.java",
+      content: "public class test { public static void main(String[] args) {} }\n",
+      language: "java",
+      labType: "agilemethodology",
+    },
+  });
+  assert.equal(res.body.status, "FAILED");
+  assert.match(res.body.error, /javac failed/);
+  assert.match(res.body.error, /unclosed string literal/);
+});

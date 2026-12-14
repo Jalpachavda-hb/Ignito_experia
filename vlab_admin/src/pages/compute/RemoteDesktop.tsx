@@ -18,6 +18,8 @@ import {
   type LabStartStage,
   type LabSession,
 } from '@/services/labService';
+import { loader } from '@monaco-editor/react';
+import { fetchFiles } from '@/services/ideService';
 import { useLabHeartbeat } from '@/hooks/use-lab-heartbeat';
 import { resolveApiRelativeUrl } from '@/config/env';
 import CloudEditor from './Editor';
@@ -33,7 +35,7 @@ const resolveToolUrl = (url: string | null | undefined) => resolveApiRelativeUrl
 const normalizeRuntimeType = (value?: string | null) => {
   const rt = (value || '').toLowerCase().trim();
   if (!rt) return '';
-  if (rt === 'ide' || rt.includes('custom ide') || rt === 'testing' || rt.includes('testing')) return 'ide';
+  if (rt === 'ide' || rt === 'web' || rt.includes('custom ide') || rt === 'testing' || rt.includes('testing')) return 'ide';
   if (rt === 'jupyter' || rt === 'datascience') return 'jupyter';
   if (rt === 'terminal') return 'terminal';
   if (rt === 'emulator' || rt === 'android emulator' || rt.includes('emulator')) return 'emulator';
@@ -218,14 +220,20 @@ export const RemoteDesktop = () => {
       setStage('QUEUED');
 
       try {
-        let catalogRuntimeType = '';
-        try {
-          const labDetails = await fetchLabDetails(labId);
-          catalogRuntimeType = labDetails?.runtime?.type || labDetails?.lab?.runtime?.type || '';
-          setLabRuntimeType(catalogRuntimeType);
-        } catch {
-          // Lab catalog is optional for session init; session runtime is fallback.
-        }
+        // Fetch lab metadata in parallel with session lookup/start instead of blocking startup on it.
+        const labDetailsPromise = fetchLabDetails(labId)
+          .then((labDetails) => {
+            const rt = labDetails?.runtime?.type || labDetails?.lab?.runtime?.type || '';
+            if (!signal.cancelled) {
+              setLabRuntimeType(rt);
+              const normalized = normalizeRuntimeType(rt);
+              if (!normalized || normalized === 'ide') {
+                void loader.init().catch(() => {});
+              }
+            }
+            return rt;
+          })
+          .catch(() => '');
 
         // Reconnect, don't restart: URL param, then this tab's remembered session, then the
         // student's active session. Only start a new one when none of those is still alive.
@@ -246,7 +254,8 @@ export const RemoteDesktop = () => {
         }
         if (!activeSession && user?.userId) {
           const activeRes = await fetchUserActiveSession(String(user.userId), labId);
-          if (activeRes.session && activeRes.session.labId === labId) {
+          const normId = (v: string) => String(v || '').toLowerCase().trim().replace(/^lab-/, '').replace(/-lab$/, '');
+          if (activeRes.session && normId(activeRes.session.labId) === normId(labId)) {
             activeSession = activeRes.session;
           } else {
             // Backend returns the existing session (reused: true) if one is already running.
@@ -256,6 +265,7 @@ export const RemoteDesktop = () => {
         }
         if (!activeSession?.sessionId) throw new Error('No lab session available');
         rememberLabSession(labId, activeSession.sessionId);
+        setActiveSession(activeSession);
 
         setIsWarmStart(Boolean(activeSession.warm));
         if (activeSession.expectedReadySeconds) setExpectedSeconds(activeSession.expectedReadySeconds);
@@ -264,20 +274,23 @@ export const RemoteDesktop = () => {
           timer.observe(activeSession.stage);
         }
 
-        const isAndroid = labId === 'mobile-app-lab' || labId === 'android';
-        const readySession = await waitForLabSessionReady(activeSession.sessionId, {
-          maxAttempts: isAndroid ? 300 : 150,
-          intervalMs: 2000,
-          signal,
-          onProgress: (progress) => {
-            if (progress.stage) {
-              setStage(progress.stage);
-              timer.observe(progress.stage);
-            }
-            if (progress.expectedReadySeconds) setExpectedSeconds(progress.expectedReadySeconds);
-            if (typeof progress.warm === 'boolean') setIsWarmStart(progress.warm);
-          },
-        });
+        const isAndroid = labId === 'mobile-app-lab' || labId === 'android-emulator-lab' || labId === 'android' || labId === 'android-emulator';
+        const [readySession, catalogRuntimeType] = await Promise.all([
+          waitForLabSessionReady(activeSession.sessionId, {
+            maxAttempts: isAndroid ? 300 : 150,
+            intervalMs: 2000,
+            signal,
+            onProgress: (progress) => {
+              if (progress.stage) {
+                setStage(progress.stage);
+                timer.observe(progress.stage);
+              }
+              if (progress.expectedReadySeconds) setExpectedSeconds(progress.expectedReadySeconds);
+              if (typeof progress.warm === 'boolean') setIsWarmStart(progress.warm);
+            },
+          }),
+          labDetailsPromise,
+        ]);
         if (signal.cancelled) return;
 
         if (isFreshStart) {
@@ -286,9 +299,15 @@ export const RemoteDesktop = () => {
           });
         }
 
+        const effectiveRt = getEffectiveRuntimeType(readySession, catalogRuntimeType);
+        if (effectiveRt === 'ide') {
+          // Kick off workspace file listing before Editor mounts; fetchFiles deduplicates via filesInFlight.
+          void fetchFiles(readySession.sessionId, true).catch(() => {});
+        }
+
         const sessionWithRuntime = {
           ...readySession,
-          runtimeType: getEffectiveRuntimeType(readySession, catalogRuntimeType),
+          runtimeType: effectiveRt,
         };
         setSession(sessionWithRuntime);
         setActiveSession(sessionWithRuntime);

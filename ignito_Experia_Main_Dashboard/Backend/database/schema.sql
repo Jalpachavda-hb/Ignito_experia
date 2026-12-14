@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS `runtime_types` (
 
 INSERT IGNORE INTO `runtime_types` (`Value`, `Label`) VALUES
     ('ide',        'IDE'),
+    ('web',        'Web / IDE'),
     ('terminal',   'Terminal'),
     ('jupyter',    'Jupyter Notebook');
 

@@ -21,6 +21,8 @@ import { ExecuteCommand } from "../execution/ExecuteCommand.js";
 import { PYTHON_PLOT_HOOK_CODE } from "../lib/pythonPlotHook.js";
 import { isMvcSession } from "./mvc.js";
 import { isDotnetConsoleRun, shapeDotnetConsoleResult } from "../services/dotnetConsoleResult.js";
+import { isCicdYamlRun, shapeCicdRunResult } from "../services/cicdRunOutput.js";
+import { isDockerRun, shapeDockerRunResult } from "../services/dockerRunOutput.js";
 
 export const runsCreateHandler = async ({ body, auth }) => {
   const sessionId = body?.sessionId || body?.session_id;
@@ -254,6 +256,12 @@ except Exception as e:
     // with parsed diagnostics (never as a successful or "running" program).
     if (isDotnetConsoleRun(payload, labType)) {
       result = shapeDotnetConsoleResult(result, { filePath: payload.path });
+    }
+    if (isCicdYamlRun(payload, labType)) {
+      result = shapeCicdRunResult(result, { filePath: payload.path, content: payload.content });
+    }
+    if (isDockerRun(payload, labType)) {
+      result = shapeDockerRunResult(result, { filePath: payload.path, content: payload.content });
     }
     await completeRun(run.runId, result).catch((e) => console.error("[runsCreateHandler] completeRun failed:", e.message));
     LogStreamer.completeRunLogs(run.runId);

@@ -200,7 +200,7 @@ export const executeViaSsm = async (session, { path: filePath, content, language
   const parentDir = path.dirname(containerPath).replace(/\\/g, "/");
   const fileName = path.basename(containerPath);
   const currentLabType = labType || session?.labType || "";
-  const isDotnet = language === "csharp" || filePath.endsWith(".cs") || currentLabType === "dotnet";
+  const isDotnet = language === "csharp" || filePath.endsWith(".cs") || currentLabType === "dotnet" || currentLabType === "csharp";
 
   const resolvedDotnetSubtype = String(
     dotnetSubtype || session?.dotnetSubtype || session?.subtype || session?.Subtype || ""
@@ -247,15 +247,47 @@ export const executeViaSsm = async (session, { path: filePath, content, language
       runCmd = `python3 ${containerPath}`;
     }
     interpreter = "python3";
-  } else if (language === "javascript" || filePath.endsWith(".js")) {
+  } else if (language === "javascript" || filePath.endsWith(".js") || filePath.endsWith(".mjs") || filePath.endsWith(".cjs")) {
     runCmd = `node ${containerPath}`;
     interpreter = "node";
+  } else if (language === "typescript" || filePath.endsWith(".ts")) {
+    runCmd = `(command -v ts-node >/dev/null 2>&1 && ts-node ${containerPath}) || node ${containerPath}`;
+    interpreter = "sh";
+  } else if (language === "c" || filePath.endsWith(".c")) {
+    runCmd = `gcc -Wall -Wextra -std=c17 ${containerPath} -o /tmp/vlab_c_out -lm && /tmp/vlab_c_out`;
+    interpreter = "sh";
+  } else if (language === "cpp" || filePath.endsWith(".cpp") || filePath.endsWith(".cc") || filePath.endsWith(".cxx")) {
+    runCmd = `g++ -Wall -Wextra -std=c++17 ${containerPath} -o /tmp/vlab_cpp_out && /tmp/vlab_cpp_out`;
+    interpreter = "sh";
+  } else if (language === "php" || filePath.endsWith(".php")) {
+    runCmd = `php ${containerPath}`;
+    interpreter = "php";
+  } else if (language === "r" || filePath.toLowerCase().endsWith(".r")) {
+    runCmd = `Rscript ${containerPath}`;
+    interpreter = "Rscript";
+  } else if (language === "matlab" || filePath.endsWith(".m")) {
+    runCmd = `octave-cli --no-gui --quiet ${containerPath}`;
+    interpreter = "sh";
+  } else if (language === "dart" || filePath.endsWith(".dart")) {
+    runCmd = `dart run ${containerPath}`;
+    interpreter = "sh";
   } else if (isDotnet) {
     if (action === "build") {
       runCmd = `dotnet build --nologo`;
     } else {
       runCmd = `dotnet run --nologo`;
     }
+    interpreter = "sh";
+  } else if (currentLabType === "cicd" && (filePath.endsWith(".yml") || filePath.endsWith(".yaml"))) {
+    runCmd =
+      `if command -v yamllint >/dev/null 2>&1; then yamllint -f parsable ${containerPath}; fi` +
+      ` && if command -v actionlint >/dev/null 2>&1; then actionlint ${containerPath}; fi`;
+    interpreter = "sh";
+  } else if (currentLabType === "docker" && /(?:^|\/)dockerfile(?:\.[^/]+)?$|\.dockerfile$/i.test(filePath)) {
+    runCmd = `if command -v hadolint >/dev/null 2>&1; then hadolint ${containerPath}; fi`;
+    interpreter = "sh";
+  } else if (currentLabType === "docker" && (filePath.endsWith(".yml") || filePath.endsWith(".yaml"))) {
+    runCmd = `if docker compose version >/dev/null 2>&1; then docker compose -f ${containerPath} config; elif command -v docker-compose >/dev/null 2>&1; then docker-compose -f ${containerPath} config; fi`;
     interpreter = "sh";
   } else {
     runCmd = `sh ${containerPath}`;

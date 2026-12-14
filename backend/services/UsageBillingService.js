@@ -6,6 +6,7 @@ import notificationService from "./NotificationService.js";
 import runtimeStopService from "./RuntimeStopService.js";
 import labSessionRepository from "../repositories/LabSessionRepository.js";
 import { END_REASONS } from "../lib/sessionEndReason.js";
+import { invalidateStudentLabAccess } from "./StudentLabAccessService.js";
 
 // Token exhaustion is the reason the lab page shows ("your tokens have expired"). Best effort.
 const markTokensExhausted = (sessionId) =>
@@ -245,6 +246,9 @@ class UsageBillingService {
       connection.release();
 
       // 9. Notifications & Events
+      if (actualTokensToCharge > 0) {
+        invalidateStudentLabAccess(studentId).catch(() => {});
+      }
       notificationService.emitBalanceUpdated({
         tenantId: session.TenantId,
         studentId,
@@ -287,13 +291,13 @@ class UsageBillingService {
     }
   }
 
-  async finalizeSessionBilling(sessionId) {
+  async finalizeSessionBilling(sessionId, { expiredByTimeout = false } = {}) {
     const connection = await pool.getConnection();
     await connection.beginTransaction();
 
     try {
       const [sessionRows] = await connection.query(
-        `SELECT SessionId, TenantId, UserId, LabId, BilledSeconds, BilledTokens, StartedAt, LastBilledAt, Status, ExpiresAt, TokenExpiryAt
+        `SELECT SessionId, TenantId, UserId, LabId, BilledSeconds, BilledTokens, StartedAt, LastBilledAt, Status, ExpiresAt, TokenExpiryAt, AllocatedCredits, AllocatedDurationMinutes
          FROM lab_sessions
          WHERE SessionId = ? FOR UPDATE`,
         [sessionId]
@@ -346,7 +350,12 @@ class UsageBillingService {
       // If student used < 30 seconds into the current minute (>= 0.5m left in that minute, e.g. at 77:50), do NOT cut token for this minute.
       const fullMinutes = Math.floor(actualElapsedSeconds / 60);
       const remainderSec = actualElapsedSeconds % 60;
-      const totalTokensToCharge = remainderSec >= 30 ? fullMinutes + 1 : fullMinutes;
+      const elapsedTokensToCharge = remainderSec >= 30 ? fullMinutes + 1 : fullMinutes;
+      const allocatedTokens = Number(session.AllocatedCredits || session.AllocatedDurationMinutes || 0);
+      const totalTokensToCharge =
+        expiredByTimeout && isRunningSession && allocatedTokens > 0
+          ? Math.max(elapsedTokensToCharge, allocatedTokens)
+          : elapsedTokensToCharge;
       const tokensToCharge = Math.max(0, totalTokensToCharge - billedTokens);
 
       const availableTokens = Number(wallet?.RemainingTokens || 0);
@@ -415,6 +424,7 @@ class UsageBillingService {
       connection.release();
 
       if (wallet && actualTokensToCharge > 0) {
+        invalidateStudentLabAccess(studentId).catch(() => {});
         notificationService.emitBalanceUpdated({
           tenantId: session.TenantId,
           studentId,

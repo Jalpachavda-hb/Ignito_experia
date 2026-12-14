@@ -108,7 +108,7 @@ const getTemplateConfig = (session, lab) => {
   const labId = (session.labId || "").toLowerCase();
   const labType = (session.labType || "").toLowerCase();
 
-  const isAndroid = labId === "mobile-app-lab" || labId === "android" || labType === "android";
+  const isAndroid = labId === "mobile-app-lab" || labId === "android-emulator-lab" || labId === "android" || labType === "android" || labType === "android-emulator";
   const isDotnet = labType === "dotnet" || labId === "dotnet-lab" || labId.includes("dotnet");
   const isDataScience = labType === "datascience" || labId === "data-science-lab" || labId.includes("datascience") || labId.includes("jupyter") || labId.includes("notebook");
 
@@ -349,6 +349,19 @@ const verifyLocalWorkspace = (localDestDir, requiredFiles) => {
   console.log(`[WorkspaceBootstrap] Local workspace verification PASSED.`);
 };
 
+const PREBAKED_WORKSPACE_LAB_TYPES = new Set([
+  "php-laravel", "react", "flutter", "ansible", "jenkins", "terraform",
+]);
+
+const hasPrebakedWorkspaceFiles = (session) => {
+  const labType = String(session?.labType || "").toLowerCase();
+  const labId = String(session?.labId || "").toLowerCase();
+  for (const t of PREBAKED_WORKSPACE_LAB_TYPES) {
+    if (labType === t || labId === `${t}-lab` || labId.includes(t)) return true;
+  }
+  return false;
+};
+
 // Two overlapping status polls can both read bootstrapState NOT_STARTED before either writes
 // BOOTSTRAPPING (the DB flag is check-then-set, not atomic). Within this process the second call
 // joins the first instead of starting a second unpack. Not a distributed lock: see
@@ -401,25 +414,18 @@ const bootstrapOnce = async (session, netInfo = null) => {
     message: "Initializing workspace and downloading templates...",
   });
 
+  let hadTemplateConfig = false;
   const runBootstrapOnce = async () => {
     const lab = await getLabById(freshSession.labId);
     const config = getTemplateConfig(freshSession, lab);
 
     if (!config) {
+      // Fresh cold containers and unclaimed warm-pool tasks already start with a clean
+      // workspace; running an SSM shell script here blocked READY for 10-30s on ExecuteCommandAgent.
       console.log(`[WorkspaceBootstrap] Lab ${freshSession.labId} does not require template archive.`);
-      try {
-        await executeViaSsm(freshSession, {
-          action: "run",
-          path: "/tmp/clean_workspace.sh",
-          language: "shell",
-          labType: "linux",
-          content: `#!/bin/sh\nrm -rf /tmp/workspace/workspace/* /tmp/workspace/workspace/.* 2>/dev/null || true\nmkdir -p /tmp/workspace/workspace\necho "CLEANED"\n`,
-        });
-      } catch (cleanErr) {
-        console.warn(`[WorkspaceBootstrap] Could not clean container workspace:`, cleanErr.message);
-      }
       return;
     }
+    hadTemplateConfig = true;
 
     if (config.skipBootstrap) {
       console.log(`[WorkspaceBootstrap] Lab ${freshSession.labId} has skipBootstrap configured. Skipping template sync.`);
@@ -615,6 +621,10 @@ const bootstrapOnce = async (session, netInfo = null) => {
     if (saved.length) {
       console.log(`[WorkspaceBootstrap] Replayed ${saved.length - pending}/${saved.length} file(s) saved during bootstrap for session ${sessionId}.`);
     }
+    // Non-template labs with clean empty container images (e.g. cpp, c, python, java, nodejs)
+    // already start with 0 files (plus any student saves replayed above): mark filesIndexed=true so
+    // the Editor opens immediately without failing if GET /files is unimplemented and SSM is off.
+    const markIndexed = !hadTemplateConfig && !hasPrebakedWorkspaceFiles(latest);
     await updateSession(sessionId, {
       bootstrapState: "READY",
       lifecycleStage: "EDITOR_READY",
@@ -623,7 +633,7 @@ const bootstrapOnce = async (session, netInfo = null) => {
       bootstrapVersion: BOOTSTRAP_VERSION,
       status: "running",
       files: filesToStore,
-      filesIndexed: false,
+      filesIndexed: markIndexed,
       message: "Lab Ready",
     });
   });
