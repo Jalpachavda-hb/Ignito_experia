@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Clock, Database, Flame, CreditCard, MonitorPlay, BookOpen } from 'lucide-react';
 import { Lab } from '../../my-labs/types';
+import { LabCatalogRibbon, LabLevelBadge } from '../../my-labs/components/lab-catalog-badges';
 
 interface CatalogueLabCardProps {
   lab: Lab;
@@ -42,7 +43,9 @@ export function CatalogueLabCard({
           </div>
 
           <div className="flex-1 min-w-0">
-            <div className="flex items-center justify-between gap-2 mb-1">
+            <div className="flex flex-wrap items-center gap-1.5 mb-1">
+              <LabCatalogRibbon lab={lab} />
+              <LabLevelBadge lab={lab} />
               {isPopular && (
                 <Badge className="shrink-0 bg-red-50 text-red-500 hover:bg-red-100 border-none shadow-sm flex items-center gap-1 font-semibold px-2 py-0.5 text-[10px] whitespace-nowrap">
                   <Flame className="w-3 h-3 fill-red-500 text-red-500" /> Popular

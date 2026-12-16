@@ -52,7 +52,7 @@ function calculateRemainingSeconds(expiresAt) {
     }
   }
   const diffMs = expiresMs - Date.now();
-  return Math.max(0, Math.floor(diffMs / 1000));
+  return diffMs <= 0 ? 0 : Math.ceil(diffMs / 1000);
 }
 
 export const verifySessionOwnership = async (dbSession, auth) => {
@@ -122,10 +122,11 @@ export const sessionsStartHandler = async ({ body, auth }) => {
 
   try {
     // Check student-scoped active session
-    let activeSession = await labSessionRepository.findActiveSessionForUser(userId, tenantId, connection);
+    let activeSession = await labSessionRepository.findActiveSessionForUser(userId, tenantId, connection, auth?.email || null);
     if (activeSession) {
       const remainingSeconds = calculateRemainingSeconds(activeSession.ExpiresAt);
-      const isExpired = remainingSeconds <= 0;
+      const isStartingStatus = String(activeSession.Status || "").toUpperCase() === "STARTING";
+      const isExpired = !isStartingStatus && remainingSeconds <= 0;
       let shouldAutoComplete = false;
       let autoCompletedReason = "";
 
@@ -169,20 +170,24 @@ export const sessionsStartHandler = async ({ body, auth }) => {
 
       if (shouldAutoComplete) {
         console.log(`[sessionsStartHandler] Auto-completing stale session ${activeSession.SessionId}: ${autoCompletedReason}`);
+        // Commit/clear our open transaction before finalizeSessionBilling opens its own FOR UPDATE lock
+        // and finalize billing BEFORE transitioning status to STOPPED/EXPIRED so active tokens are deducted.
+        await connection.rollback();
         await recordEndReason(
           activeSession.SessionId,
           isExpired ? END_REASONS.TOKENS_EXHAUSTED : (body?.force || body?.resetPrevious) ? END_REASONS.USER_STOPPED : END_REASONS.CONTAINER_STOPPED,
         );
-        await labSessionRepository.updateSession(activeSession.SessionId, {
-          Status: 'STOPPED',
-          EndedAt: new Date()
-        }, connection).catch(() => {});
         try {
-          await usageBillingService.finalizeSessionBilling(activeSession.SessionId);
+          await usageBillingService.finalizeSessionBilling(activeSession.SessionId, { expiredByTimeout: isExpired });
         } catch (e) {}
+        await labSessionRepository.updateSession(activeSession.SessionId, {
+          Status: isExpired ? 'EXPIRED' : 'STOPPED',
+          EndedAt: new Date()
+        }).catch(() => {});
         clearSessionFiles(activeSession.SessionId, activeSession);
         await deleteSession(activeSession.SessionId).catch(() => {});
         activeSession = null;
+        await connection.beginTransaction();
       }
     }
 
@@ -513,9 +518,10 @@ export const sessionsGetHandler = async ({ pathParameters, auth }) => {
   if (remainingSeconds <= 600 && remainingSeconds > 0 && currentStatus === 'RUNNING') {
     currentStatus = 'EXPIRING_SOON';
     await labSessionRepository.updateSession(sessionId, { Status: 'EXPIRING_SOON' });
-  } else if (remainingSeconds <= 0 && ['STARTING', 'RUNNING', 'EXPIRING_SOON'].includes(currentStatus)) {
-    // Token time is over. Stop the container as well: the expiry worker only handles sessions
-    // that are still RUNNING, so a row marked EXPIRED here used to leave its ECS task running.
+  } else if (remainingSeconds <= 0 && ['RUNNING', 'EXPIRING_SOON'].includes(currentStatus)) {
+    // Never expire STARTING sessions on ExpiresAt while the container is still provisioning;
+    // billing and countdown only start once applyRuntimeReadiness promotes the session to RUNNING.
+    // Token time is over. Finalize billing, stop the container, and mark EXPIRED.
     currentStatus = 'EXPIRED';
     await expireSession(dbSession).catch(async (err) => {
       console.warn(`[sessionsGetHandler] Could not expire ${sessionId}: ${err.message}`);
@@ -536,7 +542,7 @@ export const sessionsGetHandler = async ({ pathParameters, auth }) => {
         await labSessionRepository.updateSession(sessionId, { Status: 'STOPPED', EndedAt: new Date() }).catch(() => {});
         await deleteSession(sessionId).catch(() => {});
       } else if (currentStatus === 'STARTING' || memorySess?.status === 'starting') {
-        const net = await resolveTaskNetworking(dbSession.TaskArn, dbSession.LabId);
+        const net = await resolveTaskNetworking(dbSession.TaskArn, dbSession.LabId, task);
         startStage = net.stage || null;
         // ECS healthy is not enough: billing starts only after the workspace bootstrap is READY.
         if (net.status === 'running') {
@@ -551,7 +557,14 @@ export const sessionsGetHandler = async ({ pathParameters, auth }) => {
           } else {
             if (!memorySess.bootstrapState || memorySess.bootstrapState === 'NOT_STARTED') {
               await updateSession(sessionId, net);
-              bootstrapSession({ ...memorySess, ...net }, net).catch(e => console.error(e));
+              const bootPromise = bootstrapSession({ ...memorySess, ...net }, net).catch(e => console.error(e));
+              // Fast bootstraps (non-template labs) finish in milliseconds; give them a short window
+              // so this poll can return READY immediately without an extra 2s polling round-trip.
+              let waitTimer;
+              await Promise.race([
+                bootPromise,
+                new Promise((resolve) => { waitTimer = setTimeout(resolve, 1500); }),
+              ]).finally(() => clearTimeout(waitTimer));
               startStage = 'BOOTSTRAPPING';
             }
             const fresh = (await getSession(sessionId)) || memorySess;
@@ -620,6 +633,10 @@ export const sessionsGetHandler = async ({ pathParameters, auth }) => {
     else if (effectiveStatus === 'failed') startStage = 'FAILED';
   }
 
+  const reportedRemainingSeconds = String(currentStatus).toUpperCase() === 'STARTING'
+    ? Math.max(0, Number(dbSession.AllocatedDurationMinutes || dbSession.AllocatedCredits || 60) * 60)
+    : remainingSeconds;
+
   return ok({
     sessionId: dbSession.SessionId,
     labId: dbSession.LabId,
@@ -632,7 +649,7 @@ export const sessionsGetHandler = async ({ pathParameters, auth }) => {
     idleTimeoutMinutes: IDLE_TIMEOUT_MINUTES || null,
     startedAt: dbSession.StartedAt,
     expiresAt: dbSession.ExpiresAt,
-    remainingSeconds,
+    remainingSeconds: reportedRemainingSeconds,
     allocatedCredits: dbSession.AllocatedCredits,
     allocatedDurationMinutes: dbSession.AllocatedDurationMinutes,
     dotnetSubtype: memorySess?.dotnetSubtype || dbSession.Subtype || null,
@@ -760,12 +777,12 @@ export const sessionsExtendHandler = async ({ pathParameters, body, auth }) => {
 
 export const sessionsStopHandler = async ({ pathParameters, body, auth }) => {
   if (!auth?.userId) throw unauthorized("Authentication required");
-  const tenantId = auth.tenantId || auth.universityId || auth.tenant_id || null;
+  const tenantId = await resolveAuthTenantId(auth, { fallback: "DIRECT" });
   let sessionId = pathParameters?.sessionId || body?.sessionId;
 
   let dbSession = null;
   if (!sessionId || sessionId === "active" || sessionId === "current") {
-    dbSession = await labSessionRepository.findActiveSessionForUser(auth.userId, tenantId);
+    dbSession = await labSessionRepository.findActiveSessionForUser(auth.userId, tenantId, pool, auth?.email || null);
     if (!dbSession) {
       return ok({
         sessionId: null,
@@ -777,7 +794,7 @@ export const sessionsStopHandler = async ({ pathParameters, body, auth }) => {
   } else {
     dbSession = await labSessionRepository.getSessionById(sessionId);
     if (!dbSession) {
-      const activeFallback = await labSessionRepository.findActiveSessionForUser(auth.userId, tenantId);
+      const activeFallback = await labSessionRepository.findActiveSessionForUser(auth.userId, tenantId, pool, auth?.email || null);
       if (activeFallback) {
         dbSession = activeFallback;
         sessionId = dbSession.SessionId;
@@ -853,13 +870,13 @@ export const sessionsListByUserHandler = async ({
   auth,
 }) => {
   if (!auth?.userId) throw unauthorized("Authentication required");
-  const tenantId = auth.tenantId || auth.universityId || auth.tenant_id || null;
+  const tenantId = await resolveAuthTenantId(auth, { fallback: "DIRECT" });
   const rawParam = pathParameters?.userId ? decodeURIComponent(pathParameters.userId) : null;
 
   if (rawParam && rawParam !== "active") {
     const ownsRequest =
       String(rawParam) === String(auth.userId) ||
-      rawParam === auth.email ||
+      (auth.email && rawParam.toLowerCase() === String(auth.email).toLowerCase()) ||
       auth.role === "Super Admin";
 
     if (!ownsRequest) {
@@ -867,7 +884,7 @@ export const sessionsListByUserHandler = async ({
     }
   }
 
-  const activeSession = await labSessionRepository.findActiveSessionForUser(auth.userId, tenantId);
+  const activeSession = await labSessionRepository.findActiveSessionForUser(auth.userId, tenantId, pool, auth?.email || null);
   if (activeSession) {
     // 0. Check if session is stopping or in a terminal state
     if (['STOPPING', 'STOPPED', 'COMPLETED', 'EXPIRED', 'FAILED'].includes(activeSession.Status)) {
@@ -881,15 +898,17 @@ export const sessionsListByUserHandler = async ({
       return ok({ success: false, message: "No active session found" });
     }
 
-    // 1. Check expiration
+    // 1. Check expiration (STARTING sessions never expire while container is still provisioning)
     const remainingSeconds = calculateRemainingSeconds(activeSession.ExpiresAt);
-    if (remainingSeconds <= 0 && ['STARTING', 'RUNNING', 'EXPIRING_SOON'].includes(activeSession.Status)) {
-      console.log(`[sessionsListByUserHandler] Session ${activeSession.SessionId} has expired. Updating to EXPIRED.`);
-      await labSessionRepository.updateSession(activeSession.SessionId, {
-        Status: 'EXPIRED',
-        EndedAt: new Date().toISOString().slice(0, 19).replace('T', ' ')
-      }).catch(() => {});
-      await deleteSession(activeSession.SessionId).catch(() => {});
+    if (remainingSeconds <= 0 && ['RUNNING', 'EXPIRING_SOON'].includes(activeSession.Status)) {
+      console.log(`[sessionsListByUserHandler] Session ${activeSession.SessionId} has expired. Finalizing billing and expiring.`);
+      await expireSession(activeSession).catch(async () => {
+        await labSessionRepository.updateSession(activeSession.SessionId, {
+          Status: 'EXPIRED',
+          EndedAt: new Date().toISOString().slice(0, 19).replace('T', ' ')
+        }).catch(() => {});
+        await deleteSession(activeSession.SessionId).catch(() => {});
+      });
       return ok({ success: false, message: "No active session found" });
     }
 
@@ -930,14 +949,21 @@ export const sessionsListByUserHandler = async ({
     }
 
     const memorySess = await getSession(activeSession.SessionId);
+    const dbStatus = String(activeSession.Status || "").toUpperCase();
+    const effectiveStatus = dbStatus === 'STARTING' && isEcsEnabled()
+      ? 'starting'
+      : String(memorySess?.status || activeSession.Status || 'running').toLowerCase();
     return ok({
       session: {
         sessionId: activeSession.SessionId,
         labId: activeSession.LabId,
-        status: activeSession.Status,
+        status: effectiveStatus,
+        Status: activeSession.Status,
         startedAt: activeSession.StartedAt,
         expiresAt: activeSession.ExpiresAt,
-        remainingSeconds,
+        remainingSeconds: String(activeSession.Status || '').toUpperCase() === 'STARTING'
+          ? Math.max(0, Number(activeSession.AllocatedDurationMinutes || activeSession.AllocatedCredits || 60) * 60)
+          : remainingSeconds,
         allocatedCredits: activeSession.AllocatedCredits,
         allocatedDurationMinutes: activeSession.AllocatedDurationMinutes,
         dotnetSubtype: memorySess?.dotnetSubtype || activeSession.Subtype || null,

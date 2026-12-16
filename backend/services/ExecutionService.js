@@ -47,6 +47,24 @@ const isConnectPhaseError = (err) => {
 };
 
 /**
+ * Combines primary error, syntax/runtime error, and stderr without duplicating identical text,
+ * so generic messages (e.g. "javac failed") never hide the compiler diagnostic in stderr/syntaxError.
+ */
+const mergeExecutionError = (...parts) => {
+  let combined = "";
+  for (const raw of parts) {
+    const text = typeof raw === "string" ? raw.trim() : "";
+    if (!text) continue;
+    if (!combined) {
+      combined = text;
+    } else if (!combined.includes(text)) {
+      combined = `${combined}\n${text}`;
+    }
+  }
+  return combined || null;
+};
+
+/**
  * Maps system/network error messages to standardized structured errors.
  */
 const mapExecutionError = (err) => {
@@ -153,16 +171,21 @@ export const executeCode = async (session, payload, options = {}) => {
         parsedJson = JSON.parse(errorText);
       } catch (_) {}
 
-      if (parsedJson && typeof parsedJson === "object" && (parsedJson.output !== undefined || parsedJson.error !== undefined || parsedJson.runtimeError !== undefined)) {
+      if (parsedJson && typeof parsedJson === "object" && (parsedJson.output !== undefined || parsedJson.error !== undefined || parsedJson.runtimeError !== undefined || parsedJson.syntaxError !== undefined || parsedJson.stderr !== undefined)) {
+        const cleanErr = parsedJson.error ? cleanDotnetOutput(parsedJson.error) : "";
+        const cleanSyntaxErr = parsedJson.syntaxError ? cleanDotnetOutput(parsedJson.syntaxError) : "";
+        const cleanRuntimeErr = parsedJson.runtimeError ? cleanDotnetOutput(parsedJson.runtimeError) : "";
+        const cleanStderr = typeof parsedJson.stderr === "string" ? cleanDotnetOutput(parsedJson.stderr) : "";
         return {
           success: false,
           status: "FAILED",
           runId,
           output: parsedJson.output || "",
           plotHtml: null,
-          error: parsedJson.error || parsedJson.runtimeError || parsedJson.syntaxError || `Execution error (HTTP ${response.status})`,
-          syntaxError: parsedJson.syntaxError || "",
-          runtimeError: parsedJson.runtimeError || "",
+          error: mergeExecutionError(cleanErr, cleanSyntaxErr, cleanRuntimeErr, cleanStderr) || `Execution error (HTTP ${response.status})`,
+          syntaxError: cleanSyntaxErr,
+          runtimeError: cleanRuntimeErr,
+          ...(cleanStderr ? { stderr: cleanStderr } : {}),
         };
       }
 
@@ -248,8 +271,13 @@ export const executeCode = async (session, payload, options = {}) => {
     const cleanErr = data.error ? cleanDotnetOutput(data.error) : null;
     const cleanSyntaxErr = data.syntaxError ? cleanDotnetOutput(data.syntaxError) : "";
     const cleanRuntimeErr = data.runtimeError ? cleanDotnetOutput(data.runtimeError) : "";
+    const cleanStderr = typeof data.stderr === "string" ? cleanDotnetOutput(data.stderr) : undefined;
 
     const timedOut = Boolean(data.timedOut || data.timed_out || data.timeout === true);
+    const failed = data.success === false || timedOut;
+    const mergedError = failed
+      ? mergeExecutionError(cleanErr, cleanSyntaxErr, cleanRuntimeErr, cleanStderr)
+      : cleanErr;
     const rawExit = data.exitCode ?? data.exit_code ?? data.returncode;
     const exitCode = Number.isInteger(rawExit) ? rawExit : (data.success !== false ? 0 : null);
     return {
@@ -258,10 +286,10 @@ export const executeCode = async (session, payload, options = {}) => {
       runId,
       output: cleanOutput,
       plotHtml,
-      error: cleanErr || (timedOut ? `Execution did not finish within ${Math.round(containerMs / 1000)} s` : null),
+      error: mergedError || (timedOut ? `Execution did not finish within ${Math.round(containerMs / 1000)} s` : null),
       syntaxError: cleanSyntaxErr,
       runtimeError: cleanRuntimeErr,
-      stderr: typeof data.stderr === "string" ? cleanDotnetOutput(data.stderr) : undefined,
+      stderr: cleanStderr,
       exitCode,
       timedOut,
     };

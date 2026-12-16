@@ -43,7 +43,7 @@ export const getSessionApiBaseUrl = async (session) => {
 
   const runtime = await getLabRuntime(session.labId);
 
-  const isIdeRuntime = ["ide", "custom ide"].includes(runtime.type);
+  const isIdeRuntime = ["ide", "custom ide", "web"].includes(runtime.type);
   if (runtime.containerApi?.enabled === false && !isIdeRuntime) {
     return null;
   }
@@ -119,9 +119,9 @@ export const buildSessionTools = async (session) => {
       apiBaseUrl,
     },
     ide: {
-      enabled: runtime.type === "ide",
+      enabled: runtime.type === "ide" || runtime.type === "web",
       port: LAB_PORTS.WEB_LAB,
-      url: runtime.type === "ide" ? mainUrl : null,
+      url: runtime.type === "ide" || runtime.type === "web" ? mainUrl : null,
     },
     jupyter: {
       enabled: runtime.type === "jupyter",

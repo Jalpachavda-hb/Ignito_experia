@@ -97,28 +97,60 @@ const getContainerHttpTimeoutMs = () => {
   return isDirectContainerMode() ? 15000 : 2000;
 };
 
+/** Shorter timeout for quick workspace file metadata/read/write calls so unreachable HTTP fails over promptly. */
+const getFastContainerHttpTimeoutMs = () => {
+  if (process.env.CONTAINER_FAST_HTTP_TIMEOUT_MS) return Number(process.env.CONTAINER_FAST_HTTP_TIMEOUT_MS);
+  return Math.min(getContainerHttpTimeoutMs(), isDirectContainerMode() ? 5000 : 3500);
+};
+
 const HTTP_FAIL_THRESHOLD = isDirectContainerMode() ? 6 : 2;
 const HTTP_CIRCUIT_COOLDOWN_MS = Number(process.env.CONTAINER_HTTP_CIRCUIT_MS || 5 * 60 * 1000);
+const BASE_URL_UNREACHABLE_TTL_MS = Number(process.env.CONTAINER_UNREACHABLE_TTL_MS || 60 * 1000);
 let httpFailCount = 0;
 let httpCircuitOpenUntil = 0;
+const unreachableBaseUrls = new Map();
 
 export const canUseSsmFallback = () => {
   return process.env.DISABLE_SSM !== "true";
 };
 
-const shouldAttemptHttp = () => {
+const shouldAttemptHttp = (baseUrl = null) => {
   if (process.env.CONTAINER_HTTP_ENABLED === "false") return false;
+  // Never short-circuit HTTP when SSM fallback is disabled: HTTP is the only transport.
+  if (!canUseSsmFallback()) return true;
+  if (baseUrl) {
+    const until = unreachableBaseUrls.get(baseUrl);
+    if (until && Date.now() < until) return false;
+    if (until) unreachableBaseUrls.delete(baseUrl);
+  }
   // On AWS instance, direct HTTP communication is always the primary route
   if (isDirectContainerMode()) return true;
   return Date.now() >= httpCircuitOpenUntil;
 };
 
-const recordHttpSuccess = () => {
+const recordHttpSuccess = (baseUrl = null) => {
   httpFailCount = 0;
   httpCircuitOpenUntil = 0;
+  if (baseUrl) unreachableBaseUrls.delete(baseUrl);
 };
 
-const recordHttpFailure = () => {
+const isNetworkFailure = (err) => {
+  const code = err?.cause?.code || err?.code || "";
+  const msg = String(err?.message || "").toLowerCase();
+  return (
+    ["ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT", "ENOTFOUND", "ECONNRESET"].includes(code) ||
+    msg.includes("timed out") ||
+    msg.includes("fetch failed") ||
+    msg.includes("econnrefused") ||
+    msg.includes("ehostunreach") ||
+    msg.includes("enetunreach")
+  );
+};
+
+const recordHttpFailure = (baseUrl = null, err = null) => {
+  if (baseUrl && err && isNetworkFailure(err)) {
+    unreachableBaseUrls.set(baseUrl, Date.now() + BASE_URL_UNREACHABLE_TTL_MS);
+  }
   httpFailCount += 1;
   // Do not disable direct HTTP on AWS instances
   if (!isDirectContainerMode() && httpFailCount >= HTTP_FAIL_THRESHOLD && Date.now() >= httpCircuitOpenUntil) {
@@ -129,8 +161,8 @@ const recordHttpFailure = () => {
   }
 };
 
-const fetchWithTimeout = async (url, options = {}) => {
-  const timeoutMs = getContainerHttpTimeoutMs();
+const fetchWithTimeout = async (url, options = {}, timeoutOverrideMs = null) => {
+  const timeoutMs = timeoutOverrideMs ?? getContainerHttpTimeoutMs();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -167,7 +199,7 @@ export const getStarterAssetKey = (session) => {
   if (configuredSubtype && (labType === "dotnet" || labId.includes("dotnet"))) return dotnetStarterKey(configuredSubtype);
   if (session?.starterAssetKey) return session.starterAssetKey;
 
-  const isAndroid = labId === "mobile-app-lab" || labId === "android" || labType === "android";
+  const isAndroid = labId === "mobile-app-lab" || labId === "android-emulator-lab" || labId === "android" || labType === "android" || labType === "android-emulator";
   const isDotnet = labType === "dotnet" || labId === "dotnet-lab" || labId.includes("dotnet");
   const isDataScience = labType === "datascience" || labId === "data-science-lab" || labId.includes("datascience") || labId.includes("jupyter") || labId.includes("notebook");
 
@@ -190,53 +222,425 @@ export const getStarterAssetKey = (session) => {
   return null;
 };
 
-const getFilesSsmFallback = async (session) => {
-  console.log(`[containerClient] Running SSM-based files listing fallback for session: ${session.sessionId}`);
-  const pythonScript = `import os
-import json
+const WORKSPACE_LIST_SHELL_SCRIPT = `#!/bin/sh
+PY_LIST_SCRIPT='
+import os, json
+candidates = ["/tmp/workspace/workspace", "/workspace"]
+seen_dirs = set()
+seen_paths = set()
+result = []
+for base in candidates:
+    if not os.path.exists(base):
+        continue
+    real_base = os.path.realpath(base)
+    if real_base in seen_dirs:
+        continue
+    seen_dirs.add(real_base)
+    for root, dirs, files in os.walk(base):
+        dirs[:] = [d for d in dirs if d not in [".git", "node_modules", ".gradle", ".idea", "__pycache__", "tmp", ".vlab_tmp"]]
+        for f in files:
+            if f.endswith(".pyc") or f.endswith(".class") or f == ".DS_Store":
+                continue
+            full_path = os.path.join(root, f)
+            rel_path = os.path.relpath(full_path, base).replace("\\\\", "/")
+            vpath = "/workspace/" + rel_path
+            if vpath in seen_paths:
+                continue
+            seen_paths.add(vpath)
+            result.append({"name": f, "path": vpath, "type": "file"})
+print("---FILES_START---" + json.dumps(result) + "---FILES_END---")
+'
+if command -v python3 >/dev/null 2>&1; then
+  python3 -c "$PY_LIST_SCRIPT"
+elif command -v python >/dev/null 2>&1; then
+  python -c "$PY_LIST_SCRIPT"
+else
+  echo "---FILES_START---[]---FILES_END---"
+fi
+`;
 
+const parseListedFilesOutput = (output) => {
+  const text = String(output || "");
+  const startIdx = text.indexOf("---FILES_START---");
+  const endIdx = text.indexOf("---FILES_END---");
+  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+    const jsonStr = text.substring(startIdx + 17, endIdx).trim();
+    const parsed = JSON.parse(jsonStr);
+    if (Array.isArray(parsed)) return parsed;
+  }
+  return null;
+};
+
+const execContainerCode = async (session, baseUrl, { path: scriptPath, content, language, labType, timeoutMs = null }) => {
+  const response = await fetchWithTimeout(
+    `${baseUrl}/execute`,
+    {
+      method: "POST",
+      headers: buildHeaders(session),
+      body: JSON.stringify({
+        path: scriptPath,
+        content,
+        language,
+        labType,
+        sessionId: session.sessionId,
+      }),
+    },
+    timeoutMs ?? getFastContainerHttpTimeoutMs(),
+  );
+  if (response.status === 400 || response.status === 404 || response.status === 405 || response.status === 422) {
+    return { unsupported: true, output: "" };
+  }
+  if (!response.ok) {
+    throw new Error(`Container /execute returned HTTP ${response.status}`);
+  }
+  const data = await response.json();
+  return { unsupported: false, success: data?.success !== false, output: String(data?.output || "") };
+};
+
+const execContainerShell = (session, baseUrl, { path: scriptPath, content, timeoutMs = null }) =>
+  execContainerCode(session, baseUrl, {
+    path: scriptPath,
+    content,
+    language: "shell",
+    labType: "linux",
+    timeoutMs,
+  });
+
+const C_CPP_LIST_SOURCE = `#include <dirent.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+
+static void print_json_str(const char *s) {
+  putchar('"');
+  for (; *s; s++) {
+    unsigned char c = (unsigned char)*s;
+    if (c == '"' || c == '\\\\') { putchar('\\\\'); putchar(c); }
+    else if (c == '\\n') printf("\\\\n");
+    else if (c == '\\r') printf("\\\\r");
+    else if (c == '\\t') printf("\\\\t");
+    else if (c < 0x20) printf("\\\\u%04x", c);
+    else putchar(c);
+  }
+  putchar('"');
+}
+
+static int skip_dir(const char *n) {
+  return !strcmp(n, ".") || !strcmp(n, "..") || !strcmp(n, ".git") ||
+         !strcmp(n, "node_modules") || !strcmp(n, ".gradle") || !strcmp(n, ".idea") ||
+         !strcmp(n, "__pycache__") || !strcmp(n, "tmp") || !strcmp(n, ".vlab_tmp");
+}
+
+static int skip_file(const char *n) {
+  size_t len = strlen(n);
+  if (!strcmp(n, ".DS_Store")) return 1;
+  if (len >= 4 && !strcmp(n + len - 4, ".pyc")) return 1;
+  if (len >= 6 && !strcmp(n + len - 6, ".class")) return 1;
+  return 0;
+}
+
+static int first = 1;
+static void walk(const char *base, const char *rel) {
+  char dirpath[4096];
+  if (rel[0]) snprintf(dirpath, sizeof(dirpath), "%s/%s", base, rel);
+  else snprintf(dirpath, sizeof(dirpath), "%s", base);
+  DIR *d = opendir(dirpath);
+  if (!d) return;
+  struct dirent *ent;
+  while ((ent = readdir(d)) != NULL) {
+    const char *name = ent->d_name;
+    char full[4096], next_rel[4096];
+    struct stat st;
+    snprintf(full, sizeof(full), "%s/%s", dirpath, name);
+    if (stat(full, &st) != 0) continue;
+    if (rel[0]) snprintf(next_rel, sizeof(next_rel), "%s/%s", rel, name);
+    else snprintf(next_rel, sizeof(next_rel), "%s", name);
+    if (S_ISDIR(st.st_mode)) {
+      if (!skip_dir(name)) walk(base, next_rel);
+    } else if (S_ISREG(st.st_mode) && !skip_file(name)) {
+      char wpath[4120];
+      snprintf(wpath, sizeof(wpath), "/workspace/%s", next_rel);
+      if (!first) putchar(',');
+      first = 0;
+      printf("{\\"name\\":"); print_json_str(name);
+      printf(",\\"path\\":"); print_json_str(wpath);
+      printf(",\\"type\\":\\"file\\"}");
+    }
+  }
+  closedir(d);
+}
+
+int main(void) {
+  struct stat st;
+  const char *root = (stat("/tmp/workspace/workspace", &st) == 0 && S_ISDIR(st.st_mode))
+    ? "/tmp/workspace/workspace"
+    : "/workspace";
+  printf("---FILES_START---[");
+  walk(root, "");
+  printf("]---FILES_END---\\n");
+  return 0;
+}
+`;
+
+const buildNativeListPayload = (session) => {
+  const lt = String(session?.labType || session?.labId || "").toLowerCase();
+  if (lt === "cpp" || lt.includes("cpp") || lt === "dsa" || lt === "oop") {
+    return { path: "/workspace/.vlab_tmp/list_files.cpp", content: C_CPP_LIST_SOURCE, language: "cpp", labType: "cpp" };
+  }
+  if (lt === "c" || lt === "c-lab") {
+    return { path: "/workspace/.vlab_tmp/list_files.c", content: C_CPP_LIST_SOURCE, language: "c", labType: "c" };
+  }
+  if (["python", "ai", "ml", "deep-learning", "data-analytics", "data-visualization", "statistical-computing", "probability-statistics"].some((k) => lt.includes(k))) {
+    const py = `import os, json
 workspace = "/tmp/workspace/workspace"
+if not os.path.exists(workspace) and os.path.exists("/workspace"):
+    workspace = "/workspace"
 result = []
 if os.path.exists(workspace):
     for root, dirs, files in os.walk(workspace):
-        dirs[:] = [d for d in dirs if d not in ['.git', 'node_modules', '.gradle', '.idea', '__pycache__', 'tmp']]
+        dirs[:] = [d for d in dirs if d not in ['.git', 'node_modules', '.gradle', '.idea', '__pycache__', 'tmp', '.vlab_tmp']]
         for f in files:
             if f.endswith('.pyc') or f.endswith('.class') or f == '.DS_Store':
                 continue
-            full_path = os.path.join(root, f)
-            rel_path = os.path.relpath(full_path, workspace).replace('\\\\', '/')
-            result.append({
-                "name": f,
-                "path": "/workspace/" + rel_path,
-                "type": "file"
-            })
-
+            rel = os.path.relpath(os.path.join(root, f), workspace).replace('\\\\', '/')
+            result.append({"name": f, "path": "/workspace/" + rel, "type": "file"})
 print("---FILES_START---" + json.dumps(result) + "---FILES_END---")
 `;
-
-  const shellScript = `#!/bin/sh
-cat << 'EOF' > /tmp/list_files.py
-${pythonScript}
-EOF
-python3 /tmp/list_files.py
+    return { path: "/workspace/.vlab_tmp/list_files.py", content: py, language: "python", labType: "python" };
+  }
+  if (lt === "nodejs" || lt === "react" || lt.includes("node")) {
+    const js = `const fs = require('fs'), path = require('path');
+const root = fs.existsSync('/tmp/workspace/workspace') ? '/tmp/workspace/workspace' : '/workspace';
+const skip = new Set(['.git','node_modules','.gradle','.idea','__pycache__','tmp','.vlab_tmp']);
+const out = [];
+function walk(dir, rel) {
+  if (!fs.existsSync(dir)) return;
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (ent.isDirectory()) { if (!skip.has(ent.name)) walk(path.join(dir, ent.name), rel ? rel + '/' + ent.name : ent.name); }
+    else if (ent.isFile() && !ent.name.endsWith('.pyc') && !ent.name.endsWith('.class') && ent.name !== '.DS_Store') {
+      const r = rel ? rel + '/' + ent.name : ent.name;
+      out.push({ name: ent.name, path: '/workspace/' + r, type: 'file' });
+    }
+  }
+}
+walk(root, '');
+console.log('---FILES_START---' + JSON.stringify(out) + '---FILES_END---');
 `;
+    return { path: "/workspace/.vlab_tmp/list_files.js", content: js, language: "javascript", labType: "nodejs" };
+  }
+  if (lt.includes("php")) {
+    const php = `<?php
+$root = is_dir('/tmp/workspace/workspace') ? '/tmp/workspace/workspace' : '/workspace';
+$skip = ['.git','node_modules','.gradle','.idea','__pycache__','tmp','.vlab_tmp'];
+$out = [];
+$walk = function($dir, $rel) use (&$walk, &$out, $skip) {
+  if (!is_dir($dir)) return;
+  foreach (scandir($dir) as $n) {
+    if ($n === '.' || $n === '..') continue;
+    $full = "$dir/$n";
+    $r = $rel === '' ? $n : "$rel/$n";
+    if (is_dir($full)) { if (!in_array($n, $skip, true)) $walk($full, $r); }
+    elseif (is_file($full) && $n !== '.DS_Store') $out[] = ['name' => $n, 'path' => "/workspace/$r", 'type' => 'file'];
+  }
+};
+$walk($root, '');
+echo "---FILES_START---" . json_encode($out) . "---FILES_END---\\n";
+`;
+    return { path: "/workspace/.vlab_tmp/list_files.php", content: php, language: "php", labType: "php-laravel" };
+  }
+  return null;
+};
 
+const buildNativeReadPayload = (session, located) => {
+  const lt = String(session?.labType || session?.labId || "").toLowerCase();
+  const rel = located.relative;
+  const primary = located.containerPath;
+  const fallback = `/workspace/${rel}`;
+  if (lt === "cpp" || lt.includes("cpp") || lt === "dsa" || lt === "oop" || lt === "c" || lt === "c-lab") {
+    const isC = lt === "c" || lt === "c-lab";
+    const esc = (s) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const code = `#include <stdio.h>
+static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+int main(void) {
+  FILE *f = fopen("${esc(primary)}", "rb");
+  if (!f) f = fopen("${esc(fallback)}", "rb");
+  if (!f) { printf("###NOT_FOUND###\\n"); return 0; }
+  printf("###START###\\n");
+  unsigned char buf[3];
+  size_t n;
+  while ((n = fread(buf, 1, 3, f)) > 0) {
+    unsigned int v = ((unsigned int)buf[0] << 16) | (n > 1 ? ((unsigned int)buf[1] << 8) : 0) | (n > 2 ? buf[2] : 0);
+    putchar(B64[(v >> 18) & 63]);
+    putchar(B64[(v >> 12) & 63]);
+    putchar(n > 1 ? B64[(v >> 6) & 63] : '=');
+    putchar(n > 2 ? B64[v & 63] : '=');
+  }
+  printf("\\n###END###\\n");
+  fclose(f);
+  return 0;
+}
+`;
+    return {
+      path: isC ? "/workspace/.vlab_tmp/read_file.c" : "/workspace/.vlab_tmp/read_file.cpp",
+      content: code,
+      language: isC ? "c" : "cpp",
+      labType: isC ? "c" : "cpp",
+    };
+  }
+  if (["python", "ai", "ml", "deep-learning", "data-analytics", "data-visualization", "statistical-computing", "probability-statistics"].some((k) => lt.includes(k))) {
+    const py = `import os, base64
+p1, p2 = ${JSON.stringify(primary)}, ${JSON.stringify(fallback)}
+target = p1 if os.path.isfile(p1) else (p2 if os.path.isfile(p2) else None)
+if not target:
+    print("###NOT_FOUND###")
+else:
+    with open(target, "rb") as f:
+        print("###START###\\n" + base64.b64encode(f.read()).decode("ascii") + "\\n###END###")
+`;
+    return { path: "/workspace/.vlab_tmp/read_file.py", content: py, language: "python", labType: "python" };
+  }
+  if (lt === "nodejs" || lt === "react" || lt.includes("node")) {
+    const js = `const fs = require('fs');
+const p1 = ${JSON.stringify(primary)}, p2 = ${JSON.stringify(fallback)};
+const target = fs.existsSync(p1) ? p1 : (fs.existsSync(p2) ? p2 : null);
+if (!target) console.log('###NOT_FOUND###');
+else console.log('###START###\\n' + fs.readFileSync(target).toString('base64') + '\\n###END###');
+`;
+    return { path: "/workspace/.vlab_tmp/read_file.js", content: js, language: "javascript", labType: "nodejs" };
+  }
+  return null;
+};
+
+const buildNativeSavePayload = (session, located, content) => {
+  const lt = String(session?.labType || session?.labId || "").toLowerCase();
+  const b64 = Buffer.from(content !== undefined && content !== null ? String(content) : "").toString("base64");
+  const target = located.containerPath;
+  if (lt === "cpp" || lt.includes("cpp") || lt === "dsa" || lt === "oop" || lt === "c" || lt === "c-lab") {
+    const isC = lt === "c" || lt === "c-lab";
+    const esc = (s) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const code = `#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+static int b64val(unsigned char c) {
+  if (c >= 'A' && c <= 'Z') return c - 'A';
+  if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+  if (c >= '0' && c <= '9') return c - '0' + 52;
+  if (c == '+') return 62;
+  if (c == '/') return 63;
+  return -1;
+}
+static void ensure_dirs(const char *path) {
+  char tmp[4096];
+  snprintf(tmp, sizeof(tmp), "%s", path);
+  for (char *p = tmp + 1; *p; p++) {
+    if (*p == '/') { *p = 0; mkdir(tmp, 0755); *p = '/'; }
+  }
+}
+int main(void) {
+  const char *dst = "${esc(target)}";
+  ensure_dirs(dst);
+  FILE *f = fopen(dst, "wb");
+  if (!f) return 1;
+  const char *s = "${b64}";
+  size_t len = strlen(s);
+  for (size_t i = 0; i + 3 < len; i += 4) {
+    int a = b64val((unsigned char)s[i]), b = b64val((unsigned char)s[i+1]);
+    int c = s[i+2] == '=' ? -2 : b64val((unsigned char)s[i+2]);
+    int d = s[i+3] == '=' ? -2 : b64val((unsigned char)s[i+3]);
+    if (a < 0 || b < 0) break;
+    fputc((a << 2) | (b >> 4), f);
+    if (c >= 0) fputc(((b & 15) << 4) | (c >> 2), f);
+    if (d >= 0) fputc(((c & 3) << 6) | d, f);
+  }
+  fclose(f);
+  printf("SUCCESS\\n");
+  return 0;
+}
+`;
+    return {
+      path: isC ? "/workspace/.vlab_tmp/save_file.c" : "/workspace/.vlab_tmp/save_file.cpp",
+      content: code,
+      language: isC ? "c" : "cpp",
+      labType: isC ? "c" : "cpp",
+    };
+  }
+  if (["python", "ai", "ml", "deep-learning", "data-analytics", "data-visualization", "statistical-computing", "probability-statistics"].some((k) => lt.includes(k))) {
+    const py = `import os, base64
+p = ${JSON.stringify(target)}
+os.makedirs(os.path.dirname(p), exist_ok=True)
+with open(p, "wb") as f:
+    f.write(base64.b64decode(${JSON.stringify(b64)}))
+print("SUCCESS")
+`;
+    return { path: "/workspace/.vlab_tmp/save_file.py", content: py, language: "python", labType: "python" };
+  }
+  if (lt === "nodejs" || lt === "react" || lt.includes("node")) {
+    const js = `const fs = require('fs'), path = require('path');
+const p = ${JSON.stringify(target)};
+fs.mkdirSync(path.dirname(p), { recursive: true });
+fs.writeFileSync(p, Buffer.from(${JSON.stringify(b64)}, 'base64'));
+console.log('SUCCESS');
+`;
+    return { path: "/workspace/.vlab_tmp/save_file.js", content: js, language: "javascript", labType: "nodejs" };
+  }
+  if (lt.includes("php")) {
+    const php = `<?php
+$p = ${JSON.stringify(target)};
+@mkdir(dirname($p), 0755, true);
+file_put_contents($p, base64_decode(${JSON.stringify(b64)}));
+echo "SUCCESS\\n";
+`;
+    return { path: "/workspace/.vlab_tmp/save_file.php", content: php, language: "php", labType: "php-laravel" };
+  }
+  return null;
+};
+
+const buildNativeDeletePayload = (session, located) => {
+  const lt = String(session?.labType || session?.labId || "").toLowerCase();
+  const target = located.containerPath;
+  if (lt === "cpp" || lt.includes("cpp") || lt === "dsa" || lt === "oop" || lt === "c" || lt === "c-lab") {
+    const isC = lt === "c" || lt === "c-lab";
+    const esc = (s) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    return {
+      path: isC ? "/workspace/.vlab_tmp/delete_file.c" : "/workspace/.vlab_tmp/delete_file.cpp",
+      content: `#include <stdio.h>\nint main(void) { remove("${esc(target)}"); printf("SUCCESS\\n"); return 0; }\n`,
+      language: isC ? "c" : "cpp",
+      labType: isC ? "c" : "cpp",
+    };
+  }
+  if (["python", "ai", "ml", "deep-learning", "data-analytics", "data-visualization", "statistical-computing", "probability-statistics"].some((k) => lt.includes(k))) {
+    return {
+      path: "/workspace/.vlab_tmp/delete_file.py",
+      content: `import os\ntry:\n os.remove(${JSON.stringify(target)})\nexcept FileNotFoundError:\n pass\nprint("SUCCESS")\n`,
+      language: "python",
+      labType: "python",
+    };
+  }
+  if (lt === "nodejs" || lt === "react" || lt.includes("node")) {
+    return {
+      path: "/workspace/.vlab_tmp/delete_file.js",
+      content: `const fs = require('fs'); try { fs.unlinkSync(${JSON.stringify(target)}); } catch (_) {} console.log('SUCCESS');\n`,
+      language: "javascript",
+      labType: "nodejs",
+    };
+  }
+  return null;
+};
+
+const getFilesSsmFallback = async (session) => {
+  console.log(`[containerClient] Running SSM-based files listing fallback for session: ${session.sessionId}`);
   const execRes = await executeViaSsm(session, {
     action: "run",
     path: "/tmp/list_files.sh",
     language: "shell",
     labType: "linux",
-    content: shellScript,
+    content: WORKSPACE_LIST_SHELL_SCRIPT,
   });
 
   if (execRes && execRes.success) {
-    const output = execRes.output || "";
-    const startIdx = output.indexOf("---FILES_START---");
-    const endIdx = output.indexOf("---FILES_END---");
-    if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-      const jsonStr = output.substring(startIdx + 17, endIdx).trim();
-      const filesList = JSON.parse(jsonStr);
-      if ((!filesList || filesList.length === 0) && getStarterAssetKey(session)) {
+    const filesList = parseListedFilesOutput(execRes.output);
+    if (filesList) {
+      if (filesList.length === 0 && getStarterAssetKey(session)) {
         if (!activeS3Bootstraps.has(session.sessionId)) {
           activeS3Bootstraps.add(session.sessionId);
           console.log(`[getFilesSsmFallback] Workspace empty. Triggering S3 bootstrap for session ${session.sessionId}...`);
@@ -265,22 +669,27 @@ case "$real_${destVar}" in
 esac
 `;
 
-const saveSsmFallback = async (session, filePath, content) => {
-  const located = toWorkspacePath(filePath);
-  console.log(`[containerClient] Running SSM-based save fallback for file: ${located.workspacePath}`);
+const buildSaveShellScript = (located, content) => {
   const containerPath = located.containerPath;
   const containerDir = path.posix.dirname(containerPath);
-  const b64 = Buffer.from(content || "").toString("base64");
-
-  const shellScript = `#!/bin/sh
+  const b64 = Buffer.from(content !== undefined && content !== null ? String(content) : "").toString("base64");
+  return `#!/bin/sh
 mkdir -p "${containerDir}"
 PARENT="${containerDir}"
 ${shellInsideWorkspace("PARENT")}
-echo "${b64}" | base64 -d > "${containerPath}"
+cat << 'VLAB_B64_EOF' | base64 -d > "${containerPath}"
+${b64}
+VLAB_B64_EOF
 DEST="${containerPath}"
 ${shellInsideWorkspace("DEST")}
 echo "SUCCESS"
 `;
+};
+
+const saveSsmFallback = async (session, filePath, content) => {
+  const located = toWorkspacePath(filePath);
+  console.log(`[containerClient] Running SSM-based save fallback for file: ${located.workspacePath}`);
+  const shellScript = buildSaveShellScript(located, content);
 
   const execRes = await executeViaSsm(session, {
     action: "run",
@@ -296,15 +705,19 @@ echo "SUCCESS"
   return { proxied: true };
 };
 
-const deleteSsmFallback = async (session, filePath) => {
-  const located = toWorkspacePath(filePath);
-  console.log(`[containerClient] Running SSM-based delete fallback for file: ${located.workspacePath}`);
+const buildDeleteShellScript = (located) => {
   const containerPath = located.containerPath;
-  const shellScript = `#!/bin/sh
+  return `#!/bin/sh
 DEST="${containerPath}"
 ${shellInsideWorkspace("DEST")}
 rm -f "$DEST"
 echo "SUCCESS"`;
+};
+
+const deleteSsmFallback = async (session, filePath) => {
+  const located = toWorkspacePath(filePath);
+  console.log(`[containerClient] Running SSM-based delete fallback for file: ${located.workspacePath}`);
+  const shellScript = buildDeleteShellScript(located);
 
   const execRes = await executeViaSsm(session, {
     action: "run",
@@ -319,13 +732,14 @@ echo "SUCCESS"`;
   }
 };
 
-const readSsmFallback = async (session, filePath) => {
-  const located = toWorkspacePath(filePath);
-  console.log(`[containerClient] Running SSM-based read fallback for file: ${located.workspacePath}`);
+const buildReadShellScript = (located) => {
   const containerPath = located.containerPath;
-  
-  const shellScript = `#!/bin/sh
+  const fallbackPath = `/workspace/${located.relative}`;
+  return `#!/bin/sh
 target="${containerPath}"
+if [ ! -f "$target" ] && [ -f "${fallbackPath}" ]; then
+    target="${fallbackPath}"
+fi
 ${shellInsideWorkspace("target")}
 if [ -f "$target" ]; then
     echo "###START###"
@@ -335,6 +749,24 @@ else
     echo "###NOT_FOUND###"
 fi
 `;
+};
+
+const parseReadOutput = (output) => {
+  const text = String(output || "");
+  if (text.includes("###NOT_FOUND###")) return { found: false, buffer: null };
+  const startIdx = text.indexOf("###START###");
+  const endIdx = text.indexOf("###END###");
+  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+    const b64 = text.substring(startIdx + 11, endIdx).trim().replace(/\s/g, "");
+    return { found: true, buffer: Buffer.from(b64, "base64") };
+  }
+  return null;
+};
+
+const readSsmFallback = async (session, filePath) => {
+  const located = toWorkspacePath(filePath);
+  console.log(`[containerClient] Running SSM-based read fallback for file: ${located.workspacePath}`);
+  const shellScript = buildReadShellScript(located);
 
   const execRes = await executeViaSsm(session, {
     action: "run",
@@ -345,14 +777,8 @@ fi
   });
 
   if (execRes && execRes.success) {
-    const output = execRes.output || "";
-    if (output.includes("###NOT_FOUND###")) return null;
-    const startIdx = output.indexOf("###START###");
-    const endIdx = output.indexOf("###END###");
-    if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-      const b64 = output.substring(startIdx + 11, endIdx).trim().replace(/\s/g, "");
-      return Buffer.from(b64, "base64");
-    }
+    const parsed = parseReadOutput(execRes.output);
+    if (parsed) return parsed.buffer;
   }
   return null;
 };
@@ -363,31 +789,59 @@ fi
  * Save file content directly to the ECS container via private HTTP endpoint, or falls back to SSM.
  */
 export const saveToContainer = async (session, { path: filePath, content }) => {
-  filePath = toWorkspacePath(filePath).workspacePath;
+  const located = toWorkspacePath(filePath);
+  filePath = located.workspacePath;
   const baseUrl = await getPrivateBaseUrl(session);
-  if (baseUrl && shouldAttemptHttp()) {
+  let httpResponded = false;
+  if (baseUrl && shouldAttemptHttp(baseUrl)) {
+    const payloadStr = JSON.stringify({
+      path: filePath,
+      content: content !== undefined && content !== null ? String(content) : "",
+    });
+    const fastTimeout = getFastContainerHttpTimeoutMs();
     try {
-      console.log(`[containerClient] Sending POST request to: ${baseUrl}/save`);
-      const response = await fetchWithTimeout(`${baseUrl}/save`, {
-        method: "POST",
-        headers: buildHeaders(session),
-        body: JSON.stringify({
-          path: filePath,
-          content: content !== undefined && content !== null ? String(content) : "",
-        }),
-      });
+      let response = await fetchWithTimeout(
+        `${baseUrl}/save`,
+        { method: "POST", headers: buildHeaders(session), body: payloadStr },
+        fastTimeout,
+      );
+      httpResponded = true;
 
-      if (response.status === 404) {
-        console.warn(`[containerClient] /save endpoint returned HTTP 404 (not implemented yet). Falling back to SSM...`);
-        recordHttpFailure();
+      if (response.status === 404 || response.status === 405) {
+        response = await fetchWithTimeout(
+          `${baseUrl}/api/save`,
+          { method: "POST", headers: buildHeaders(session), body: payloadStr },
+          fastTimeout,
+        );
+      }
+
+      if (response.status === 404 || response.status === 405) {
+        const execRes = await execContainerShell(session, baseUrl, {
+          path: "/workspace/.vlab_tmp/save_file.sh",
+          content: buildSaveShellScript(located, content),
+          timeoutMs: fastTimeout,
+        });
+        if (!execRes.unsupported && execRes.output.includes("SUCCESS")) {
+          recordHttpSuccess(baseUrl);
+          return { proxied: true };
+        }
+        const nativePayload = buildNativeSavePayload(session, located, content);
+        if (nativePayload) {
+          const nativeRes = await execContainerCode(session, baseUrl, { ...nativePayload, timeoutMs: fastTimeout });
+          if (!nativeRes.unsupported && nativeRes.output.includes("SUCCESS")) {
+            recordHttpSuccess(baseUrl);
+            return { proxied: true };
+          }
+        }
+        console.warn(`[containerClient] HTTP /save, /api/save and /execute unavailable. Falling back to SSM...`);
       } else if (!response.ok) {
         throw new Error(`Failed to save file to container: HTTP ${response.status}`);
       } else {
-        recordHttpSuccess();
+        recordHttpSuccess(baseUrl);
         return { proxied: true };
       }
     } catch (err) {
-      recordHttpFailure();
+      recordHttpFailure(baseUrl, err);
       console.warn(`[containerClient] HTTP save failed: ${err.message}. Checking SSM fallback...`);
       if (!canUseSsmFallback()) {
         throw err;
@@ -398,35 +852,58 @@ export const saveToContainer = async (session, { path: filePath, content }) => {
   if (canUseSsmFallback()) {
     return await saveSsmFallback(session, filePath, content);
   }
-  throw new Error("Failed to save file: direct container HTTP endpoint unreachable");
+  throw new Error(
+    httpResponded
+      ? "Failed to save file: container /save, /api/save, and /execute routes were unsupported"
+      : "Failed to save file: direct container HTTP endpoint unreachable",
+  );
 };
 
 /**
  * Delete a file directly from the ECS container via private HTTP endpoint, or falls back to SSM.
  */
 export const deleteFromContainer = async (session, filePath) => {
-  filePath = toWorkspacePath(filePath).workspacePath;
+  const located = toWorkspacePath(filePath);
+  filePath = located.workspacePath;
   const baseUrl = await getPrivateBaseUrl(session);
-  if (baseUrl && shouldAttemptHttp()) {
+  let httpResponded = false;
+  if (baseUrl && shouldAttemptHttp(baseUrl)) {
+    const fastTimeout = getFastContainerHttpTimeoutMs();
     try {
-      console.log(`[containerClient] Sending DELETE request to: ${baseUrl}/file`);
       const url = `${baseUrl}/file?path=${encodeURIComponent(filePath)}`;
       const response = await fetchWithTimeout(url, {
         method: "DELETE",
         headers: buildHeaders(session),
-      });
+      }, fastTimeout);
+      httpResponded = true;
 
-      if (response.status === 404) {
-        console.warn(`[containerClient] /file DELETE endpoint returned HTTP 404 (not implemented yet). Falling back to SSM...`);
-        recordHttpFailure();
+      if (response.status === 404 || response.status === 405) {
+        const execRes = await execContainerShell(session, baseUrl, {
+          path: "/workspace/.vlab_tmp/delete_file.sh",
+          content: buildDeleteShellScript(located),
+          timeoutMs: fastTimeout,
+        });
+        if (!execRes.unsupported && execRes.output.includes("SUCCESS")) {
+          recordHttpSuccess(baseUrl);
+          return;
+        }
+        const nativePayload = buildNativeDeletePayload(session, located);
+        if (nativePayload) {
+          const nativeRes = await execContainerCode(session, baseUrl, { ...nativePayload, timeoutMs: fastTimeout });
+          if (!nativeRes.unsupported && nativeRes.output.includes("SUCCESS")) {
+            recordHttpSuccess(baseUrl);
+            return;
+          }
+        }
+        console.warn(`[containerClient] /file DELETE endpoint returned HTTP ${response.status}. Falling back to SSM...`);
       } else if (!response.ok) {
         throw new Error(`Failed to delete file from container: HTTP ${response.status}`);
       } else {
-        recordHttpSuccess();
+        recordHttpSuccess(baseUrl);
         return;
       }
     } catch (err) {
-      recordHttpFailure();
+      recordHttpFailure(baseUrl, err);
       console.warn(`[containerClient] HTTP delete failed: ${err.message}. Checking SSM fallback...`);
       if (!canUseSsmFallback()) {
         throw err;
@@ -438,7 +915,11 @@ export const deleteFromContainer = async (session, filePath) => {
     await deleteSsmFallback(session, filePath);
     return;
   }
-  throw new Error("Failed to delete file: direct container HTTP endpoint unreachable");
+  throw new Error(
+    httpResponded
+      ? "Failed to delete file: container DELETE /file and /execute routes were unsupported"
+      : "Failed to delete file: direct container HTTP endpoint unreachable",
+  );
 };
 
 /**
@@ -497,7 +978,7 @@ echo "SUCCESS"
   };
 
   const baseUrl = await getPrivateBaseUrl(session);
-  if (baseUrl && shouldAttemptHttp()) {
+  if (baseUrl && shouldAttemptHttp(baseUrl)) {
     try {
       const response = await fetchWithTimeout(`${baseUrl}/execute`, {
         method: "POST",
@@ -514,13 +995,13 @@ echo "SUCCESS"
         const data = await response.json();
         const output = data.output || "";
         if (output.includes("SUCCESS")) {
-          recordHttpSuccess();
+          recordHttpSuccess(baseUrl);
           return { success: true };
         }
         if (output.includes("SOURCE_MISSING")) {
           const fallbackOk = await tryFileLevelFallback();
           if (fallbackOk) {
-            recordHttpSuccess();
+            recordHttpSuccess(baseUrl);
             return { success: true };
           }
           throw new Error("Source path not found");
@@ -531,17 +1012,17 @@ echo "SUCCESS"
         // try file-level read/save/delete fallback
         const fallbackOk = await tryFileLevelFallback();
         if (fallbackOk) {
-          recordHttpSuccess();
+          recordHttpSuccess(baseUrl);
           return { success: true };
         }
 
         if (data.success === false) throw new Error(data.error || output || "Rename failed");
-        recordHttpSuccess();
+        recordHttpSuccess(baseUrl);
         return { success: true };
       }
-      recordHttpFailure();
+      recordHttpFailure(baseUrl);
     } catch (err) {
-      if (!/Source path not found|already exists/i.test(err.message)) recordHttpFailure();
+      if (!/Source path not found|already exists/i.test(err.message)) recordHttpFailure(baseUrl, err);
       console.warn(`[containerClient] HTTP rename failed: ${err.message}. Checking SSM fallback...`);
       if (/Source path not found|already exists/i.test(err.message)) throw err;
       if (!canUseSsmFallback()) {
@@ -579,44 +1060,65 @@ echo "SUCCESS"
   throw new Error(execRes?.error || output || "Rename failed via SSM");
 };
 
+const readFromContainerViaHttp = async (session, located, endpointPath) => {
+  const baseUrl = await getPrivateBaseUrl(session);
+  if (!baseUrl || !shouldAttemptHttp(baseUrl)) return { handled: false, value: null };
+  const fastTimeout = getFastContainerHttpTimeoutMs();
+  try {
+    const url = `${baseUrl}${endpointPath}?path=${encodeURIComponent(located.workspacePath)}`;
+    const response = await fetchWithTimeout(url, {
+      method: "GET",
+      headers: buildHeaders(session),
+    }, fastTimeout);
+
+    if (response.status === 404 || response.status === 405) {
+      const execRes = await execContainerShell(session, baseUrl, {
+        path: "/workspace/.vlab_tmp/read_file.sh",
+        content: buildReadShellScript(located),
+        timeoutMs: fastTimeout,
+      });
+      let parsed = !execRes.unsupported ? parseReadOutput(execRes.output) : null;
+      if (!parsed) {
+        const nativePayload = buildNativeReadPayload(session, located);
+        if (nativePayload) {
+          const nativeRes = await execContainerCode(session, baseUrl, { ...nativePayload, timeoutMs: fastTimeout });
+          if (!nativeRes.unsupported) parsed = parseReadOutput(nativeRes.output);
+        }
+      }
+      if (parsed) {
+        recordHttpSuccess(baseUrl);
+        return { handled: true, buffer: parsed.buffer };
+      }
+      console.warn(`[containerClient] ${endpointPath} GET endpoint returned HTTP ${response.status}. Falling back to SSM...`);
+      return { handled: false, value: null };
+    }
+    if (response.ok) {
+      recordHttpSuccess(baseUrl);
+      const arrayBuffer = await response.arrayBuffer();
+      return { handled: true, buffer: Buffer.from(arrayBuffer) };
+    }
+    throw new Error(`Failed to read file from container: HTTP ${response.status}`);
+  } catch (err) {
+    recordHttpFailure(baseUrl, err);
+    console.warn(`[containerClient] HTTP read failed: ${err.message}. Checking SSM fallback...`);
+    return { handled: false, error: err };
+  }
+};
+
 /**
  * Read text file content directly from the ECS container via private HTTP endpoint, or falls back to SSM.
  */
 export const readFromContainer = async (session, filePath) => {
-  filePath = toWorkspacePath(filePath).workspacePath;
-  const baseUrl = await getPrivateBaseUrl(session);
-  if (baseUrl && shouldAttemptHttp()) {
-    try {
-      console.log(`[containerClient] Sending GET request to: ${baseUrl}/file`);
-      const url = `${baseUrl}/file?path=${encodeURIComponent(filePath)}`;
-      const response = await fetchWithTimeout(url, {
-        method: "GET",
-        headers: buildHeaders(session),
-      });
-
-      if (response.status === 404) {
-        console.warn(`[containerClient] /file GET endpoint returned HTTP 404 (not implemented yet). Falling back to SSM...`);
-        recordHttpFailure();
-      } else if (response.ok) {
-        recordHttpSuccess();
-        return await response.text();
-      } else {
-        throw new Error(`Failed to read file from container: HTTP ${response.status}`);
-      }
-    } catch (err) {
-      recordHttpFailure();
-      console.warn(`[containerClient] HTTP read failed: ${err.message}. Checking SSM fallback...`);
-      if (!canUseSsmFallback()) {
-        return null;
-      }
-    }
+  const located = toWorkspacePath(filePath);
+  const httpRes = await readFromContainerViaHttp(session, located, "/file");
+  if (httpRes.handled) {
+    return httpRes.buffer ? httpRes.buffer.toString("utf-8") : null;
   }
-
-  if (canUseSsmFallback()) {
-    const buffer = await readSsmFallback(session, filePath);
-    return buffer ? buffer.toString("utf-8") : null;
+  if (!canUseSsmFallback()) {
+    return null;
   }
-  return null;
+  const buffer = await readSsmFallback(session, located.workspacePath);
+  return buffer ? buffer.toString("utf-8") : null;
 };
 
 export const getFileContentFromContainer = readFromContainer;
@@ -625,40 +1127,15 @@ export const getFileContentFromContainer = readFromContainer;
  * Download a binary file directly from the ECS container via private HTTP endpoint, or falls back to SSM.
  */
 export const readBinaryFromContainer = async (session, filePath) => {
-  filePath = toWorkspacePath(filePath).workspacePath;
-  const baseUrl = await getPrivateBaseUrl(session);
-  if (baseUrl && shouldAttemptHttp()) {
-    try {
-      console.log(`[containerClient] Sending GET request to: ${baseUrl}/download`);
-      const url = `${baseUrl}/download?path=${encodeURIComponent(filePath)}`;
-      const response = await fetchWithTimeout(url, {
-        method: "GET",
-        headers: buildHeaders(session),
-      });
-
-      if (response.status === 404) {
-        console.warn(`[containerClient] /download endpoint returned HTTP 404 (not implemented yet). Falling back to SSM...`);
-        recordHttpFailure();
-      } else if (response.ok) {
-        recordHttpSuccess();
-        const arrayBuffer = await response.arrayBuffer();
-        return Buffer.from(arrayBuffer);
-      } else {
-        throw new Error(`Failed to download binary file from container: HTTP ${response.status}`);
-      }
-    } catch (err) {
-      recordHttpFailure();
-      console.warn(`[containerClient] HTTP download failed: ${err.message}. Checking SSM fallback...`);
-      if (!canUseSsmFallback()) {
-        return null;
-      }
-    }
+  const located = toWorkspacePath(filePath);
+  const httpRes = await readFromContainerViaHttp(session, located, "/download");
+  if (httpRes.handled) {
+    return httpRes.buffer;
   }
-
-  if (canUseSsmFallback()) {
-    return await readSsmFallback(session, filePath);
+  if (!canUseSsmFallback()) {
+    return null;
   }
-  return null;
+  return await readSsmFallback(session, located.workspacePath);
 };
 
 /**
@@ -668,45 +1145,62 @@ export const getFilesFromContainer = async (session) => {
   const baseUrl = await getPrivateBaseUrl(session);
   const starterKey = getStarterAssetKey(session);
 
-  if (baseUrl && shouldAttemptHttp()) {
+  const maybeBootstrapIfEmpty = async (filesList, relistFn) => {
+    const neverBootstrapped = !session.bootstrapState && !session.isBootstrapped;
+    if (starterKey && neverBootstrapped && (!filesList || filesList.length === 0)) {
+      if (!activeS3Bootstraps.has(session.sessionId)) {
+        activeS3Bootstraps.add(session.sessionId);
+        console.log(`[getFilesFromContainer] Workspace empty. Triggering S3 bootstrap for session ${session.sessionId}...`);
+        try {
+          await bootstrapWorkspaceFromS3(session);
+          return await relistFn();
+        } catch (err) {
+          console.error("[getFilesFromContainer] S3 bootstrap failed:", err.message);
+        } finally {
+          activeS3Bootstraps.delete(session.sessionId);
+        }
+      }
+    }
+    return filesList || [];
+  };
+
+  if (baseUrl && shouldAttemptHttp(baseUrl)) {
+    const fastTimeout = getFastContainerHttpTimeoutMs();
     try {
       console.log(`[containerClient] Sending GET request to: ${baseUrl}/files`);
       const response = await fetchWithTimeout(`${baseUrl}/files`, {
         method: "GET",
         headers: buildHeaders(session),
-      });
+      }, fastTimeout);
 
-      if (response.status === 404) {
-        console.warn(`[containerClient] /files endpoint returned HTTP 404 (not implemented yet). Falling back to SSM...`);
-        recordHttpFailure();
-      } else if (response.ok) {
-        recordHttpSuccess();
-        const filesList = await response.json();
-        // Only for sessions the bootstrap service never handled (no bootstrapState, e.g. hydrated
-        // after a restart). A bootstrapped workspace that lists empty is the student's real state:
-        // re-extracting the starter archive there would overwrite their work, and during a running
-        // bootstrap it would be a second, concurrent initialization.
-        const neverBootstrapped = !session.bootstrapState && !session.isBootstrapped;
-        if (starterKey && neverBootstrapped && (!filesList || filesList.length === 0)) {
-          if (!activeS3Bootstraps.has(session.sessionId)) {
-            activeS3Bootstraps.add(session.sessionId);
-            console.log(`[getFilesFromContainer] Workspace empty. Triggering S3 bootstrap for session ${session.sessionId}...`);
-            try {
-              await bootstrapWorkspaceFromS3(session);
-              return await getFilesFromContainer(session);
-            } catch (err) {
-              console.error("[getFilesFromContainer] S3 bootstrap failed:", err.message);
-            } finally {
-              activeS3Bootstraps.delete(session.sessionId);
-            }
+      if (response.status === 404 || response.status === 405) {
+        const execRes = await execContainerShell(session, baseUrl, {
+          path: "/workspace/.vlab_tmp/list_files.sh",
+          content: WORKSPACE_LIST_SHELL_SCRIPT,
+          timeoutMs: fastTimeout,
+        });
+        let filesList = !execRes.unsupported ? parseListedFilesOutput(execRes.output) : null;
+        if (!filesList) {
+          const nativePayload = buildNativeListPayload(session);
+          if (nativePayload) {
+            const nativeRes = await execContainerCode(session, baseUrl, { ...nativePayload, timeoutMs: fastTimeout });
+            if (!nativeRes.unsupported) filesList = parseListedFilesOutput(nativeRes.output);
           }
         }
-        return filesList || [];
+        if (filesList) {
+          recordHttpSuccess(baseUrl);
+          return await maybeBootstrapIfEmpty(filesList, () => getFilesFromContainer(session));
+        }
+        console.warn(`[containerClient] /files endpoint returned HTTP ${response.status} and /execute list unavailable. Falling back to SSM...`);
+      } else if (response.ok) {
+        recordHttpSuccess(baseUrl);
+        const filesList = await response.json();
+        return await maybeBootstrapIfEmpty(filesList, () => getFilesFromContainer(session));
       } else {
         throw new Error(`Failed to fetch files list from container: HTTP ${response.status}`);
       }
     } catch (err) {
-      recordHttpFailure();
+      recordHttpFailure(baseUrl, err);
       console.warn(`[containerClient] HTTP files request failed: ${err.message}. Checking SSM fallback...`);
       if (!canUseSsmFallback()) {
         // A failed request is an error, not an empty workspace.

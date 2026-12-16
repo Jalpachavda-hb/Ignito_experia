@@ -41,8 +41,9 @@ const getTheme = (idOrName: string) => {
 export function LabCard({ lab, viewMode = 'grid', onStart, onResume, onStop, onDetails, onPurchase, activeSession, elapsedTime, isStarting, isStopping, userCredits }: LabCardProps) {
   const labId = lab.id || lab.labId || lab.LabId || lab.labCode || lab.LabCode || lab._id || '';
   const hasActiveSession = !!activeSession;
-  const isRunning = activeSession?.status === 'running';
-  const isSessionStarting = activeSession?.status === 'starting';
+  const activeRawStatus = String(activeSession?.status || activeSession?.Status || '').toLowerCase();
+  const isRunning = activeRawStatus === 'running' || activeRawStatus === 'expiring_soon';
+  const isSessionStarting = activeRawStatus === 'starting';
   // Map 'active' or default state so it doesn't display 'Active' or 'Available' badge on idle cards
   const rawStatus = String(lab.status || '').trim().toLowerCase();
   const displayStatus = (rawStatus === 'active' || rawStatus === 'available' || rawStatus === 'not started') ? '' : (lab.status || '');

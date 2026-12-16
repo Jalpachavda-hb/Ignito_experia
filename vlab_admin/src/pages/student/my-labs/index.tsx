@@ -29,6 +29,82 @@ import { toast } from 'sonner';
 import { isDirectStudent } from '@/lib/student-kind';
 import { fetchStudentLabAccess } from '@/Utils/GetApiHandler';
 
+function matchLabForCourse<T extends { id?: any; labId?: any; title?: any; name?: any }>(
+  labs: T[],
+  courseName: string,
+  courseCode = ''
+): T | undefined {
+  const cName = (courseName || '').toLowerCase();
+  const cCode = (courseCode || '').toLowerCase();
+  const byToken = (idNeedles: string[], titleNeedles: string[] = idNeedles) =>
+    labs.find((l) => {
+      const lTitle = String(l.title || l.name || '').toLowerCase();
+      const lId = String(l.id || l.labId || '').toLowerCase();
+      return idNeedles.some((k) => lId.includes(k)) || titleNeedles.some((k) => lTitle.includes(k));
+    });
+
+  if (cName.includes('postgres')) return byToken(['postgres']);
+  if (cName.includes('oracle')) return byToken(['oracle']);
+  if (cName.includes('mysql')) return byToken(['mysql', 'dbms']);
+  if (cName.includes('database') || cName.includes('dbms') || cName.includes('sql') || cName.includes('rdbms')) {
+    return byToken(['mysql', 'dbms'], ['dbms', 'sql', 'mysql']);
+  }
+
+  if (cName.includes('.net') || cName.includes('dotnet') || cCode.includes('4011')) {
+    return byToken(['dotnet', 'dotnet-lab'], ['dotnet', '.net']);
+  }
+  if (cName.includes('c#') || cName.includes('csharp')) {
+    return byToken(['csharp'], ['c#', 'csharp']) || byToken(['dotnet']);
+  }
+  if (cName.includes('c++') || cName.includes('cpp')) return byToken(['cpp'], ['c++', 'cpp']);
+  if (cName.includes('data structure') || /\bdsa\b/.test(cName)) return byToken(['dsa'], ['dsa', 'data structure']);
+  if (cName.includes('object oriented') || /\boop\b/.test(cName)) return byToken(['oop'], ['oop', 'object-oriented']);
+  if (cName.includes('programming with c') || cName.includes('programming in c') || /\bc programming\b/.test(cName)) {
+    return labs.find((l) => String(l.id || l.labId || '').toLowerCase() === 'c-lab') || byToken(['dotnet']);
+  }
+
+  if (cName.includes('deep learning')) return byToken(['deep-learning'], ['deep learning']);
+  if (cName.includes('machine learning') || /\bml\b/.test(cName)) return byToken(['ml-lab'], ['machine learning']);
+  if (cName.includes('artificial intelligence') || /\bai\b/.test(cName)) return byToken(['ai-lab'], ['artificial intelligence']);
+  if (cName.includes('data visualization')) return byToken(['data-visualization'], ['data visualization']);
+  if (cName.includes('data analytics')) return byToken(['data-analytics'], ['data analytics']);
+  if (cName.includes('statistical computing')) return byToken(['statistical-computing'], ['statistical computing']);
+  if (cName.includes('probability') || cName.includes('statistics')) return byToken(['probability-statistics'], ['probability', 'statistics']);
+  if (cName.includes('matlab') || cName.includes('octave')) return byToken(['matlab']);
+  if (cName.includes('r programming') || /\br\b/.test(cName)) return byToken(['r-programming'], ['r programming']);
+  if (cName.includes('hadoop')) return byToken(['apache-hadoop', 'hadoop']);
+  if (cName.includes('spark')) return byToken(['apache-spark', 'spark']);
+  if (cName.includes('kafka')) return byToken(['apache-kafka', 'kafka']);
+  if (cName.includes('big data')) return byToken(['big-data'], ['big data']);
+  if (cName.includes('data science')) return byToken(['data-science'], ['data science']);
+
+  if (cName.includes('kubernetes') || cName.includes('k8s')) return byToken(['kubernetes']);
+  if (cName.includes('terraform')) return byToken(['terraform']);
+  if (cName.includes('jenkins')) return byToken(['jenkins']);
+  if (cName.includes('ansible')) return byToken(['ansible']);
+  if (cName.includes('ci/cd') || cName.includes('cicd')) return byToken(['cicd'], ['ci/cd']);
+  if (cName.includes('docker')) return byToken(['docker']);
+
+  if (cName.includes('flutter') || cName.includes('dart')) return byToken(['flutter']);
+  if (cName.includes('react')) return byToken(['react']);
+  if (cName.includes('node.js') || cName.includes('nodejs')) return byToken(['nodejs'], ['node.js', 'nodejs']);
+  if (cName.includes('php') || cName.includes('laravel')) return byToken(['php-laravel'], ['php', 'laravel']);
+
+  if (cName.includes('shell script') || cName.includes('bash')) return byToken(['shell-scripting'], ['shell scripting']);
+  if (cName.includes('redhat') || cName.includes('rhel')) return byToken(['redhat']);
+  if (cName.includes('kali')) return byToken(['kali']);
+  if (cName.includes('linux')) return byToken(['linux']);
+
+  if (cName.includes('android emulator')) return byToken(['android-emulator', 'mobile-app']);
+  if (cName.includes('android') || cName.includes('mobile')) return byToken(['mobile-app', 'android']);
+  if (cName.includes('agile')) return byToken(['agile']);
+  if (cName.includes('software eng')) return byToken(['software-eng'], ['software eng']);
+  if (cName.includes('testing') || cName.includes('selenium')) return byToken(['testing'], ['testing', 'selenium']);
+  if (cName.includes('python')) return byToken(['python']);
+  if (cName.includes('java') && !cName.includes('javascript')) return byToken(['java']);
+  return undefined;
+}
+
 /** Canonical lab key, same rule as the backend (LabCode without "lab-" / "-lab"). */
 const labKey = (value: unknown) => String(value ?? '').toLowerCase().trim().replace(/^lab-/, '').replace(/-lab$/, '');
 
@@ -325,21 +401,7 @@ export default function MyLabs() {
                   }
                 }
               } else {
-                  const cNameLower = cName.toLowerCase();
-                  const autoMatch = labs.find((l) => {
-                    const lTitle = String(l.title || l.name || '').toLowerCase();
-                    const lId = String(l.id || l.labId || '').toLowerCase();
-                    if (cNameLower.includes('database') || cNameLower.includes('dbms') || cNameLower.includes('sql') || cNameLower.includes('rdbms')) {
-                      return lId.includes('dbms') || lTitle.includes('dbms') || lTitle.includes('sql');
-                    }
-                    if (cNameLower.includes('programming with c') || cNameLower.includes('c#') || cNameLower.includes('.net') || cNameLower.includes('dotnet') || cCode.includes('4011')) {
-                      return lId.includes('dotnet') || lTitle.includes('dotnet') || lTitle.includes('.net') || lId.includes('dotnet-lab');
-                    }
-                    if (cNameLower.includes('python')) return lId.includes('python') || lTitle.includes('python');
-                    if (cNameLower.includes('java')) return lId.includes('java') || lTitle.includes('java');
-                    if (cNameLower.includes('linux')) return lId.includes('linux') || lTitle.includes('linux');
-                    return false;
-                  });
+                  const autoMatch = matchLabForCourse(labs, cName, cCode);
                   if (autoMatch) {
                     const uniqueKey = `${autoMatch.id}-${cCode}`;
                     if (!seenLabKeys.has(uniqueKey)) {
@@ -399,7 +461,8 @@ export default function MyLabs() {
   // 3. Live Token Wallet & Session Dynamic Sync (1 token per 1 minute runtime)
   useEffect(() => {
     if (!user) return;
-    if (!activeSession || activeSession.status !== 'running' || !activeSession.startedAt) return;
+    const activeStatus = String(activeSession?.status || (activeSession as any)?.Status || '').toLowerCase();
+    if (!activeSession || !['running', 'expiring_soon'].includes(activeStatus) || !activeSession.startedAt) return;
 
     const deductionInterval = setInterval(() => {
       fetchStudentLabTokens();
@@ -412,10 +475,11 @@ export default function MyLabs() {
     if (!activeSession?.labId) return false;
     const sessionStatus = String(activeSession.status || (activeSession as any)?.Status || '').toLowerCase();
     if (!['running', 'starting', 'expiring_soon'].includes(sessionStatus)) return false;
-    const sLabId = String(activeSession.labId).toLowerCase().replace(/-lab$/, '');
-    const lId = String(lab.id || lab.labId || '').toLowerCase().replace(/-lab$/, '');
-    const lTitle = String(lab.title || lab.name || '').toLowerCase();
-    return sLabId === lId || sLabId === lTitle || activeSession.labId === lab.id;
+    const norm = (v: any) => String(v || '').toLowerCase().trim().replace(/^lab-/, '').replace(/-lab$/, '');
+    const sLabId = norm(activeSession.labId);
+    const lId = norm(lab.id || lab.labId || lab.LabId || lab.labCode);
+    const lTitle = String(lab.title || lab.name || '').toLowerCase().trim();
+    return Boolean(sLabId && (sLabId === lId || sLabId === lTitle)) || activeSession.labId === lab.id;
   };
 
   // Derived state for active labs
@@ -894,24 +958,7 @@ export default function MyLabs() {
           }
         } else {
           // If no explicit mappedLab is found, resolve matching lab from system catalog by keywords
-          const cNameLower = cName.toLowerCase();
-          const autoMatch = labs.find((l) => {
-            const lTitle = String(l.title || l.name || '').toLowerCase();
-            const lId = String(l.id || l.labId || '').toLowerCase();
-            if (cNameLower.includes('database') || cNameLower.includes('dbms') || cNameLower.includes('sql') || cNameLower.includes('rdbms')) {
-              return lId.includes('dbms') || lTitle.includes('dbms') || lTitle.includes('sql');
-            }
-            if (cNameLower.includes('programming with c') || cNameLower.includes('c#') || cNameLower.includes('.net') || cNameLower.includes('dotnet') || cCode.includes('4011')) {
-              return lId.includes('dotnet') || lTitle.includes('dotnet') || lTitle.includes('.net') || lId.includes('dotnet-lab');
-            }
-            if (cNameLower.includes('python')) return lId.includes('python') || lTitle.includes('python');
-            if (cNameLower.includes('java')) return lId.includes('java') || lTitle.includes('java');
-            if (cNameLower.includes('android') || cNameLower.includes('mobile')) return lId.includes('mobile') || lId.includes('android');
-            if (cNameLower.includes('linux')) return lId.includes('linux') || lTitle.includes('linux');
-            if (cNameLower.includes('data science')) return lId.includes('data-science') || lTitle.includes('data science');
-            if (cNameLower.includes('big data')) return lId.includes('big-data') || lTitle.includes('big data');
-            return false;
-          }) || (labs.length > 0 ? labs[idx % labs.length] : null);
+          const autoMatch = matchLabForCourse(labs, cName, cCode) || (labs.length > 0 ? labs[idx % labs.length] : null);
 
           if (autoMatch) {
             mappedResults.push({
@@ -956,13 +1003,8 @@ export default function MyLabs() {
       return mappedResults.map(tagLabWithAccess);
     }
 
-    // Direct Student view: show ALL virtual labs from system catalog tagged with access!
-    if (isDirectUser) {
-      return labs.map(tagLabWithAccess);
-    }
-
-    // Main My Labs page view for LMS Students: the backend list (university ∪ purchased, no
-    // duplicates), shown with the full catalog record so runtime details stay available.
+    // Use backend access list (university ∪ purchased) for both LMS and direct students so
+    // unpurchased catalogue labs never appear inside My Labs.
     if (accessLabs) {
       return accessLabs.map((entry) => {
         const catalogLab = (labs as Array<Record<string, unknown>>).find(
@@ -970,6 +1012,11 @@ export default function MyLabs() {
         ) || {};
         return tagLabWithAccess({ ...entry, ...catalogLab, id: (catalogLab.id as string | undefined) || entry.labCode });
       });
+    }
+
+    // Fallback before /api/student/lab-access loads: direct students see only their purchased labs.
+    if (isDirectUser) {
+      return purchasedLabsList.map(tagLabWithAccess);
     }
 
     // Fallback (access lookup unavailable): previous client-side combination.
@@ -989,10 +1036,9 @@ export default function MyLabs() {
     return combined.map(tagLabWithAccess);
   }, [labs, isDirectUser, hasCourseFilter, semesterCourses, allEnrolledMappedLabs, purchasedLabsList, transactions, user, accessLabs, accessByKey, labWallets]);
 
-  // Split displayLabs into purchased/unlocked labs vs available/unpurchased catalogue labs
-  const { purchasedLabs, otherLabs } = useMemo(() => {
+  // Only keep purchased or university-assigned labs (or an active running session) in My Labs.
+  const { purchasedLabs } = useMemo(() => {
     const purchased: any[] = [];
-    const other: any[] = [];
 
     (displayLabs || []).forEach((lab: any) => {
       const remainingToks = Number(lab.remainingTokens ?? lab.availableTokens ?? lab.tokens ?? 0);
@@ -1005,16 +1051,12 @@ export default function MyLabs() {
         lab.accessType === 'university'
       );
 
-      // Lab appears in "Purchased Labs" ONLY if it actually has tokens available (> 0) OR an active running session!
-      // If 0 tokens are available, automatically remove it from Purchased Labs so it appears in Available Catalogue.
-      if (isEligiblePurchased && (hasTokensAvailable || isRunningSession)) {
+      if (isEligiblePurchased || hasTokensAvailable || isRunningSession) {
         purchased.push(lab);
-      } else {
-        other.push(lab);
       }
     });
 
-    return { purchasedLabs: purchased, otherLabs: other };
+    return { purchasedLabs: purchased };
   }, [displayLabs, activeSession]);
 
   const getLabId = (lab: any) => lab?.id || lab?.labId || lab?.LabId || lab?.labCode || lab?.LabCode || lab?._id || '';
@@ -1182,7 +1224,6 @@ export default function MyLabs() {
   // Catalog filters (level / category / kind), retired labs hidden, sorted by level then title.
   const filteredDisplayLabs = useMemo(() => applyCatalogFilters(displayLabs, catalogFilters), [displayLabs, catalogFilters]);
   const filteredPurchasedLabs = useMemo(() => applyCatalogFilters(purchasedLabs, catalogFilters), [purchasedLabs, catalogFilters]);
-  const filteredOtherLabs = useMemo(() => applyCatalogFilters(otherLabs, catalogFilters), [otherLabs, catalogFilters]);
 
   const completedLabIds = useMemo(() => {
     const uid = String(user?.userId || user?.email || '');
@@ -1289,90 +1330,56 @@ export default function MyLabs() {
               )}
 
               <div className="mt-6">
-                <LabCatalogFilters labs={displayLabs} levels={levels} value={catalogFilters} onChange={setCatalogFilters} />
+                <LabCatalogFilters labs={isDirectUser && !hasCourseFilter ? purchasedLabs : displayLabs} levels={levels} value={catalogFilters} onChange={setCatalogFilters} />
                 {isDirectUser && !hasCourseFilter ? (
-                  // Direct External Student: Cleanly divided into Purchased Labs (Top) and Available Labs (Bottom)
-                  <div className="space-y-10">
-                    {/* Section 1: Purchased Labs */}
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-between pb-2 border-b border-border/40">
-                        <div>
-                          <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                            Purchased Labs
-                            <Badge variant="outline" className="text-xs font-semibold bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800">
-                              {filteredPurchasedLabs.length}
-                            </Badge>
-                          </h2>
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            Virtual laboratories with active credit balance ready to start.
-                          </p>
-                        </div>
+                  // Direct External Student: Show only Purchased / Assigned Labs (never unpurchased catalog)
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between pb-2 border-b border-border/40">
+                      <div>
+                        <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                          Purchased Labs
+                          <Badge variant="outline" className="text-xs font-semibold bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800">
+                            {filteredPurchasedLabs.length}
+                          </Badge>
+                        </h2>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          Your purchased or assigned virtual laboratories.
+                        </p>
                       </div>
-
-                      {filteredPurchasedLabs.length > 0 ? (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5 lg:gap-6">
-                          {filteredPurchasedLabs.map((lab: any) => (
-                            <LabCard
-                              key={lab.id}
-                              lab={lab}
-                              onStart={handleStartLab}
-                              onResume={handleResumeLab}
-                              onStop={handleStopLabClick}
-                              onDetails={handleViewDetails}
-                              onPurchase={handlePurchaseTokens}
-                              activeSession={isLabActive(lab) ? activeSession : undefined}
-                              elapsedTime={isLabActive(lab) ? elapsedTime || undefined : undefined}
-                              isStarting={startingLabId === lab.id}
-                              isStopping={stoppingLabId === lab.id}
-                              userCredits={user?.credits}
-                            />
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="flex flex-col items-center justify-center py-10 bg-white dark:bg-card rounded-xl border border-dashed border-border/60 text-center px-4">
-                          <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">No Purchased Labs</p>
-                          <p className="text-xs text-muted-foreground mt-1 max-w-sm">
-                            You have not purchased credits for any labs yet. Select any lab from the catalogue below to begin.
-                          </p>
-                        </div>
-                      )}
                     </div>
 
-                    {/* Section 2: Unpurchased / Available Catalogue Labs */}
-                    {filteredOtherLabs.length > 0 && (
-                      <div className="space-y-4 pt-2">
-                        <div className="flex items-center justify-between pb-2 border-b border-border/40">
-                          <div>
-                            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                              Available Lab Catalogue
-                              <Badge variant="outline" className="text-xs font-semibold bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
-                                {filteredOtherLabs.length}
-                              </Badge>
-                            </h2>
-                            <p className="text-xs text-muted-foreground mt-0.5">
-                              Select a virtual laboratory to purchase credits and launch your workspace.
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5 lg:gap-6">
-                          {filteredOtherLabs.map((lab: any) => (
-                            <LabCard
-                              key={lab.id}
-                              lab={lab}
-                              onStart={handleStartLab}
-                              onResume={handleResumeLab}
-                              onStop={handleStopLabClick}
-                              onDetails={handleViewDetails}
-                              onPurchase={handlePurchaseTokens}
-                              activeSession={isLabActive(lab) ? activeSession : undefined}
-                              elapsedTime={isLabActive(lab) ? elapsedTime || undefined : undefined}
-                              isStarting={startingLabId === lab.id}
-                              isStopping={stoppingLabId === lab.id}
-                              userCredits={user?.credits}
-                            />
-                          ))}
-                        </div>
+                    {filteredPurchasedLabs.length > 0 ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5 lg:gap-6">
+                        {filteredPurchasedLabs.map((lab: any) => (
+                          <LabCard
+                            key={lab.id}
+                            lab={lab}
+                            onStart={handleStartLab}
+                            onResume={handleResumeLab}
+                            onStop={handleStopLabClick}
+                            onDetails={handleViewDetails}
+                            onPurchase={handlePurchaseTokens}
+                            activeSession={isLabActive(lab) ? activeSession : undefined}
+                            elapsedTime={isLabActive(lab) ? elapsedTime || undefined : undefined}
+                            isStarting={startingLabId === lab.id}
+                            isStopping={stoppingLabId === lab.id}
+                            userCredits={user?.credits}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="flex flex-col items-center justify-center py-12 bg-white dark:bg-card rounded-xl border border-dashed border-border/60 text-center px-4">
+                        <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">No Purchased Labs</p>
+                        <p className="text-xs text-muted-foreground mt-1 max-w-sm">
+                          You have not purchased tokens for any labs yet. Visit Lab Catalogue to get started.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => navigate({ to: '/student/lab-catalogue' })}
+                          className="mt-4 text-xs font-semibold px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white transition-colors"
+                        >
+                          Browse Lab Catalogue
+                        </button>
                       </div>
                     )}
                   </div>

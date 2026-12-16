@@ -12,6 +12,7 @@ import { ENV } from "../config/env.js";
 import { labService } from "./labService.js";
 import { canonicalLabType } from "../lib/labTypeMapper.js";
 import { warmPoolConfig, WARM_POOL_CAPABLE_LAB_TYPES } from "../config/labStartup.js";
+import { getCatalogInfra } from "./labCatalog.js";
 import {
   isEcsEnabled,
   describeTask,
@@ -57,7 +58,10 @@ export const canUseWarmPool = (labType) =>
 
 const findLabForType = async (labType) => {
   const labs = await labService.getAllActive();
-  return (labs || []).find((l) => l.taskDefinition && canonicalLabType(l.id) === labType) || null;
+  return (labs || []).find((l) => {
+    const taskDef = l.taskDefinition || getCatalogInfra(l.id).taskDefinitionFamily;
+    return Boolean(taskDef) && canonicalLabType(l.id) === labType;
+  }) || null;
 };
 
 const taskHost = (row) => (ENV.containerHostMode === "private" ? row.PrivateIp : row.PublicIp);
