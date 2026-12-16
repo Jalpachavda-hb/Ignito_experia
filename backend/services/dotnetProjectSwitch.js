@@ -66,7 +66,43 @@ fi
 IFS="$NL"
 mkdir -p "$STASH" || { emit error NO_STASH; exit 3; }
 stash_of() { echo "$STASH/$1/$(echo "$2" | tr '/' '_')"; }
-has_files() { [ -d "$1" ] && [ -n "$(ls -A "$1" 2>/dev/null)" ]; }
+# .vlab_tmp is the platform's own scratch folder, not part of a project. The backend creates it as
+# root (ECS exec), so the lab user could not move it: it always stays where it is.
+is_project_item() {
+  case "\${1##*/}" in .vlab_tmp) return 1 ;; esac
+  [ -e "$1" ] || [ -L "$1" ]
+}
+has_files() {
+  for hf in "$1"/* "$1"/.[!.]* "$1"/..?*; do is_project_item "$hf" && return 0; done
+  return 1
+}
+move_all() { # from-dir to-dir
+  MOVED=0
+  for item in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+    is_project_item "$item" || continue
+    mv "$item" "$2"/ || MOVED=1
+  done
+  return $MOVED
+}
+# Every step is journaled (newest first) before it starts, so any failure is undone completely:
+# the student's files are never left half moved.
+JOURNAL=""
+fail() { # error-code exit-code
+  UNDO=ok
+  for e in $JOURNAL; do
+    src=\${e#*|}; dst=\${src#*|}; src=\${src%%|*}
+    case "$e" in
+      M*) move_all "$dst" "$src" || UNDO=failed ;;
+      X*) for item in "$dst"/* "$dst"/.[!.]* "$dst"/..?*; do
+            is_project_item "$item" && { rm -rf "$item" || UNDO=failed; }
+          done ;;
+    esac
+  done
+  rm -f "$TMP_TAR"
+  emit rollback "$UNDO"
+  emit error "$1"
+  exit "$2"
+}
 # Which project a folder holds: a web SDK project file means MVC.
 kind_of() {
   if find "$1" -maxdepth 3 -name '*.csproj' -not -path '*/bin/*' -not -path '*/obj/*' 2>/dev/null | while read -r f; do grep -l 'Microsoft.NET.Sdk.Web' "$f" 2>/dev/null; done | grep -q .; then echo mvc; else echo console; fi
@@ -98,28 +134,26 @@ for R in $ROOTS; do
     LEAVING=$(kind_of "$R")
     [ -n "$LEAVING" ] || LEAVING="$FROM"
     S=$(stash_of "$LEAVING" "$R")
-    rm -rf "$S" && mkdir -p "$S" || { emit error STASH_FAILED; exit 5; }
-    for item in "$R"/* "$R"/.[!.]* "$R"/..?*; do
-      [ -e "$item" ] || [ -L "$item" ] || continue
-      mv "$item" "$S"/ || { emit error STASH_FAILED; exit 5; }
-    done
+    # Leftovers of an interrupted switch may be the student's only copy: set aside, never deleted.
+    if has_files "$S"; then mv "$S" "$S.old-$(date +%s)-$$" || fail STASH_FAILED 5; fi
+    mkdir -p "$S" || fail STASH_FAILED 5
+    JOURNAL="M|$R|$S$NL$JOURNAL"
+    move_all "$R" "$S" || fail STASH_FAILED 5
     emit kept "$LEAVING:$R"
   fi
   # 3. Bring back the project being entered, or start it from its own S3 template.
   S2=$(stash_of "$TO" "$R")
   if has_files "$S2"; then
-    for item in "$S2"/* "$S2"/.[!.]* "$S2"/..?*; do
-      [ -e "$item" ] || [ -L "$item" ] || continue
-      mv "$item" "$R"/ || { emit error RESTORE_FAILED; exit 5; }
-    done
-    rmdir "$S2" 2>/dev/null
+    JOURNAL="M|$S2|$R$NL$JOURNAL"
+    move_all "$S2" "$R" || fail RESTORE_FAILED 5
     emit restored "$TO:$R"
   else
-    tar -xzf "$TMP_TAR" -C "$R" || { emit error EXTRACT_FAILED; exit 5; }
+    JOURNAL="X||$R$NL$JOURNAL"
+    tar -xzf "$TMP_TAR" -C "$R" || fail EXTRACT_FAILED 5
     emit extracted "$TO:$R"
   fi
   # 4. The workspace must now hold the right kind of project.
-  if [ "$(kind_of "$R")" != "$TO" ]; then emit error WRONG_PROJECT; exit 6; fi
+  if [ "$(kind_of "$R")" != "$TO" ]; then fail WRONG_PROJECT 6; fi
 done
 rm -f "$TMP_TAR"
 
@@ -138,7 +172,7 @@ done
 
 if [ -f "/app/lab_server.py" ]; then
   OWNER=$(stat -c '%U:%G' /app/lab_server.py 2>/dev/null)
-  [ -n "$OWNER" ] && for R in $ROOTS; do chown -R "$OWNER" "$R" 2>/dev/null; done
+  [ -n "$OWNER" ] && for R in $ROOTS "$STASH"; do chown -R "$OWNER" "$R" 2>/dev/null; done
 fi
 for R in $ROOTS; do chmod -R u+rwX "$R" 2>/dev/null; done
 emit project "$TO"
@@ -151,7 +185,7 @@ export const SWITCH_ERROR_MESSAGES = {
   NO_STASH: "The lab container has no room to keep your current project.",
   NO_TEMPLATE_URL: "The starter project could not be located.",
   TEMPLATE_DOWNLOAD_FAILED: "The starter project could not be downloaded into the lab container.",
-  STASH_FAILED: "Your current project could not be set aside, so nothing was switched.",
+  STASH_FAILED: "Your current project could not be set aside.",
   RESTORE_FAILED: "Your saved project could not be restored.",
   EXTRACT_FAILED: "The starter project could not be extracted.",
   WRONG_PROJECT: "The workspace does not contain the expected project after the switch.",

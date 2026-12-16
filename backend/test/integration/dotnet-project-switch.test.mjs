@@ -86,10 +86,12 @@ const setup = ({ linked = false } = {}) => {
   return { ws, ws2, stash, snip, roots: [posix(ws), posix(ws2)] };
 };
 // Async on purpose: the template server runs in this process, so the event loop must stay free.
-const switchTo = (c, { from, to, url }) => {
+const switchTo = (c, { from, to, url, denyMove }) => {
   const script = switchProjectScript({ from, to, templateUrl: url === undefined ? urlFor(to) : url, roots: c.roots, stashDir: posix(c.stash), snippetDirs: [posix(c.snip)] });
   const file = join(base, `switch-${Date.now()}-${Math.random().toString(36).slice(2)}.sh`);
-  writeFileSync(file, script);
+  // denyMove imitates a root-owned folder: the lab user gets "Permission denied" when moving it.
+  const shim = denyMove ? `mv() { case "$1" in */${denyMove}) echo "mv: cannot move: Permission denied" >&2; return 1 ;; esac; command mv "$@"; }\n` : "";
+  writeFileSync(file, script.replace("#!/bin/sh\n", () => `#!/bin/sh\n${shim}`));
   return new Promise((resolve) => {
     const child = spawn("sh", [posix(file)]);
     let stdout = "";
@@ -148,6 +150,43 @@ STDERR:${r.stderr}`);
   assert.equal(readFileSync(join(c.ws, "MyWebApp/Views/Home/Index.cshtml"), "utf8"), "<h1>Welcome to Ignito Experia MVC Lab</h1>", "saved MVC edit intact");
   assert.equal(existsSync(join(c.ws, "Program.cs")), false);
 });
+
+test("the platform's root-owned .vlab_tmp never blocks a switch and stays in place", { skip: !HAS_TOOLS && "needs sh + tar + curl" }, async () => {
+  const c = setup();
+  for (const r of [c.ws, c.ws2]) extract(r, "console");
+  mkdirSync(join(c.ws, ".vlab_tmp"));
+  writeFileSync(join(c.ws, ".vlab_tmp/read_file.sh"), "x");
+  const r = await switchTo(c, { from: "console", to: "mvc", denyMove: ".vlab_tmp" });
+  assert.equal(r.ok, true, r.stdout + r.stderr);
+  assert.equal(existsSync(join(c.ws, "MyWebApp/Program.cs")), true);
+  assert.equal(existsSync(join(c.ws, ".vlab_tmp/read_file.sh")), true);
+});
+
+for (const [name, root] of [["first", "ws"], ["second", "ws2"]]) {
+  test(`a folder that cannot be moved (${name} root): everything is put back, and retries lose nothing`, { skip: !HAS_TOOLS && "needs sh + tar + curl" }, async () => {
+    const c = setup();
+    for (const r of [c.ws, c.ws2]) extract(r, "console");
+    writeFileSync(join(c.ws, "Program.cs"), "// my only copy\n");
+    mkdirSync(join(c[root], "zlocked"));
+    writeFileSync(join(c[root], "zlocked/A.cs"), "// a\n");
+    for (let i = 0; i < 2; i++) {
+      const r = await switchTo(c, { from: "console", to: "mvc", denyMove: "zlocked" });
+      assert.equal(r.ok, false);
+      assert.equal(r.error, "STASH_FAILED");
+      assert.equal(r.rollback, "ok");
+      assert.equal(readFileSync(join(c.ws, "Program.cs"), "utf8"), "// my only copy\n");
+      assert.equal(existsSync(join(c[root], "zlocked/A.cs")), true);
+      assert.equal(existsSync(join(c.ws, "MyWebApp")), false);
+      assert.equal(existsSync(join(c.ws2, "MyWebApp")), false);
+    }
+    // Same script with sufficient rights (the root retry) succeeds.
+    const r = await switchTo(c, { from: "console", to: "mvc" });
+    assert.equal(r.ok, true, r.stdout + r.stderr);
+    const back = await switchTo(c, { from: "mvc", to: "console" });
+    assert.equal(back.ok, true, back.stdout + back.stderr);
+    assert.equal(readFileSync(join(c.ws, "Program.cs"), "utf8"), "// my only copy\n");
+  });
+}
 
 test("a failed template download changes nothing", { skip: !HAS_TOOLS && "needs sh + tar + curl" }, async () => {
   const c = setup();

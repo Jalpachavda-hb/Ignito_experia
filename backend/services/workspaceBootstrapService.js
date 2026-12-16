@@ -636,7 +636,7 @@ const bootstrapOnce = async (session, netInfo = null) => {
  * switch, so a failure can never leave "Console" selected with the MVC project still in place.
  * The project being left is kept (stashed in the container), never deleted.
  */
-export const switchDotnetSubtypeWorkspace = async (dbSession, targetSubtype, { exec } = {}) => {
+export const switchDotnetSubtypeWorkspace = async (dbSession, targetSubtype, { exec, execAsRoot } = {}) => {
   const sessionId = dbSession.SessionId;
   const normalizedSubtype = normalizeDotnetSubtype(targetSubtype) === "mvc" ? "mvc" : "console";
   const assetKey = dotnetStarterKey(normalizedSubtype);
@@ -648,7 +648,7 @@ export const switchDotnetSubtypeWorkspace = async (dbSession, targetSubtype, { e
   // queued finish first (session lock), so nothing is written into the wrong project.
   try {
     await runWhileSwitching(sessionId, () =>
-      withSessionLock(sessionId, () => switchProjectLocked({ dbSession, sessionId, normalizedSubtype, assetKey, previousSubtype, exec })),
+      withSessionLock(sessionId, () => switchProjectLocked({ dbSession, sessionId, normalizedSubtype, assetKey, previousSubtype, exec, execAsRoot })),
     );
   } catch (err) {
     if (err?.code === "WORKSPACE_SWITCHING") {
@@ -668,7 +668,7 @@ export const switchDotnetSubtypeWorkspace = async (dbSession, targetSubtype, { e
   };
 };
 
-const switchProjectLocked = async ({ dbSession, sessionId, normalizedSubtype, assetKey, previousSubtype, exec }) => {
+const switchProjectLocked = async ({ dbSession, sessionId, normalizedSubtype, assetKey, previousSubtype, exec, execAsRoot }) => {
   let session = await getSession(sessionId);
   if (!session) {
     session = {
@@ -690,18 +690,31 @@ const switchProjectLocked = async ({ dbSession, sessionId, normalizedSubtype, as
   if (taskArn) {
     // Same channel as Build/Run (direct HTTP to the container agent, SSM fallback).
     const run = exec || ((s, payload) => ExecuteCommand.execute(s, `switch_${sessionId}_${Date.now()}`, payload));
-    const res = await run(session, {
+    const payload = {
       action: "run",
       path: "/tmp/vlab-dotnet-switch.sh",
       language: "shell",
       labType: "linux",
       content: switchProjectScript({ from: previousSubtype, to: normalizedSubtype, templateUrl: presignedUrl }),
-    });
-    const outcome = parseSwitchOutput(res?.output);
-    console.log(`[WorkspaceBootstrap] Switch ${sessionId}:`, JSON.stringify({ ok: outcome.ok, error: outcome.error, kept: outcome.kept, restored: outcome.restored, extracted: outcome.extracted }));
+    };
+    const logOutcome = (label, o, r) => {
+      console.log(`[WorkspaceBootstrap] ${label} ${sessionId}:`, JSON.stringify({ ok: o.ok, error: o.error, rollback: o.rollback, kept: o.kept, restored: o.restored, extracted: o.extracted }));
+      // The container's own message (e.g. "mv: cannot move ...: Permission denied") names the cause.
+      if (!o.ok) console.warn(`[WorkspaceBootstrap] ${label} ${sessionId} container output:`, String(r?.output || r?.error || "").replace(/https?:\/\/\S+/g, "<url>").slice(-1500));
+    };
+    let res = await run(session, payload);
+    let outcome = parseSwitchOutput(res?.output);
+    logOutcome("Switch", outcome, res);
+    // The container agent runs as the lab user and cannot move folders that were created as root
+    // (files saved through ECS exec). The script undid its steps, so run it once more as root.
+    if (["STASH_FAILED", "RESTORE_FAILED", "EXTRACT_FAILED", "NO_STASH"].includes(outcome.error) && outcome.rollback !== "failed" && process.env.DISABLE_SSM !== "true") {
+      res = await (execAsRoot || executeViaSsm)(session, payload);
+      outcome = parseSwitchOutput(res?.output);
+      logOutcome("Switch (as root)", outcome, res);
+    }
     if (!outcome.ok) {
       const reason = (outcome.error && SWITCH_ERROR_MESSAGES[outcome.error]) || res?.error || "the lab container did not confirm the switch";
-      throw new HttpError(`Could not switch to the .NET ${normalizedSubtype === "mvc" ? "MVC" : "Console"} project: ${reason} Your current project was not changed.`, 502, {
+      throw new HttpError(`Could not switch to the .NET ${normalizedSubtype === "mvc" ? "MVC" : "Console"} project: ${reason} ${outcome.rollback === "failed" ? "Some files could not be put back in the workspace; they are kept in the lab container. Please do not stop the lab and contact support." : "Your current project was not changed."}`, 502, {
         code: "SUBTYPE_SWITCH_FAILED",
         reason: outcome.error || null,
         retryable: true,
