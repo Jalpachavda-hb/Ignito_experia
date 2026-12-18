@@ -4,6 +4,10 @@ export interface Lab {
   title?: string; // Some backends use title instead of name
   description?: string;
   category?: string;
+  categoryId?: number | null;
+  categoryName?: string | null;
+  categoryImage?: string | null;
+  categoryDisplayOrder?: number | null;
   difficulty?: 'Beginner' | 'Intermediate' | 'Advanced' | string;
   credits?: number;
   duration?: number; // In minutes
@@ -38,6 +42,16 @@ export interface LabSession {
     main?: { url?: string; type?: string };
     [key: string]: any;
   };
+}
+
+export interface LabCategory {
+  categoryId: number;
+  categoryName: string;
+  description?: string;
+  image?: string;
+  displayOrder: number;
+  isActive: boolean;
+  labCount: number;
 }
 
 export type ViewMode = 'grid' | 'list';

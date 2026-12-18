@@ -21,7 +21,11 @@ export function applyCatalogFilters<T extends Lab>(labs: T[], filters: LabCatalo
   return labs
     .filter((l) => String(l.catalogStatus || '').toLowerCase() !== 'retired')
     .filter((l) => !filters.levels.length || filters.levels.includes(String(l.level)))
-    .filter((l) => filters.category === 'all' || String(l.category) === filters.category)
+    .filter((l) => {
+      if (filters.category === 'all') return true
+      if (filters.category === '__uncategorized__') return l.categoryId == null && !l.categoryName
+      return String(l.categoryName || l.category || '') === filters.category
+    })
     .filter((l) => filters.kind === 'all' || String(l.kind || 'container') === filters.kind)
     .sort(
       (a, b) =>
@@ -35,13 +39,21 @@ interface Props {
   levels: Record<string, LabLevelInfo>
   value: LabCatalogFilterState
   onChange: (next: LabCatalogFilterState) => void
+  hideCategorySelect?: boolean
 }
 
-export function LabCatalogFilters({ labs, levels, value, onChange }: Props) {
+export function LabCatalogFilters({ labs, levels, value, onChange, hideCategorySelect = false }: Props) {
   const levelEntries = Object.entries(levels).sort(([, a], [, b]) => a.order - b.order)
-  const categories = Array.from(new Set(labs.map((l) => l.category).filter(Boolean) as string[])).sort()
+  const categories = Array.from(
+    new Set(
+      labs
+        .map((l) => (l.categoryName || (l.categoryId != null ? l.category : '') || '').trim())
+        .filter(Boolean)
+    )
+  ).sort()
+  const hasUncategorized = labs.some((l) => l.categoryId == null && !l.categoryName)
   const hasAwsLabs = labs.some((l) => l.kind === 'aws-console')
-  const isFiltered = value.levels.length > 0 || value.category !== 'all' || value.kind !== 'all'
+  const isFiltered = value.levels.length > 0 || (!hideCategorySelect && value.category !== 'all') || value.kind !== 'all'
 
   const toggleLevel = (key: string) =>
     onChange({
@@ -76,9 +88,9 @@ export function LabCatalogFilters({ labs, levels, value, onChange }: Props) {
         </div>
       )}
 
-      {categories.length > 1 && (
+      {!hideCategorySelect && (categories.length > 0 || hasUncategorized) && (
         <Select value={value.category} onValueChange={(category) => onChange({ ...value, category })}>
-          <SelectTrigger className='h-8 w-[180px] text-xs' aria-label='Filter by category'>
+          <SelectTrigger className='h-8 w-[190px] text-xs' aria-label='Filter by category'>
             <SelectValue placeholder='Category' />
           </SelectTrigger>
           <SelectContent>
@@ -88,6 +100,9 @@ export function LabCatalogFilters({ labs, levels, value, onChange }: Props) {
                 {c}
               </SelectItem>
             ))}
+            {hasUncategorized && (
+              <SelectItem value='__uncategorized__'>Uncategorized</SelectItem>
+            )}
           </SelectContent>
         </Select>
       )}

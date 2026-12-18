@@ -33,6 +33,11 @@ import {
   labDetailFileHandler,
 } from "./handlers/labs.js";
 import {
+  categoriesListHandler,
+  categoriesCountsHandler,
+  categoryLabsHandler,
+} from "./handlers/categories.js";
+import {
   awsLabsListHandler,
   awsLabsStartHandler,
   awsLabsGetHandler,
@@ -209,6 +214,9 @@ export const ROUTES = [
   // Labs (Read-only for VLab Platform; Write/Management belongs exclusively to Owner Platform)
   { method: "GET", path: "/admin/labs", handler: labsAdminListHandler, auth: true },
   { method: "GET", path: "/admin/labs/:labId", handler: labsGetHandler, auth: true },
+  { method: "GET", path: "/categories", handler: categoriesListHandler, auth: true },
+  { method: "GET", path: "/categories/counts", handler: categoriesCountsHandler, auth: true },
+  { method: "GET", path: "/categories/:categoryId/labs", handler: categoryLabsHandler, auth: true },
   { method: "GET", path: "/labs", handler: labsListHandler, auth: true },
   // AWS console labs (docs/aws-console-labs.md)
   { method: "GET", path: "/aws-labs", handler: awsLabsListHandler, auth: true },

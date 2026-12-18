@@ -6,8 +6,16 @@ import { toast } from 'sonner'
 import { Loader2 } from 'lucide-react'
 import { type Lab, labSchema } from '../data/schema'
 import { useCreateLabMutation, useUpdateLabMutation, useRuntimeTypesQuery } from '../data/api'
+import { useCategoriesQuery } from '../../lab-categories/data/api'
 import { cn } from '@/lib/utils'
 import { LabDetailsSection } from '../lab-details/lab-details-section'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 
 
 
@@ -17,6 +25,7 @@ const formSchema = labSchema
     updatedAt: true,
     isDeleted: true,
     dbId: true,
+    categoryName: true,
   })
   .extend({
     isEdit: z.boolean(),
@@ -37,12 +46,14 @@ export function LabActionDialog({ currentRow, mode, open, onOpenChange }: LabAct
   const createMutation = useCreateLabMutation()
   const updateMutation = useUpdateLabMutation()
   const { data: runtimeTypes = [] } = useRuntimeTypesQuery()
+  const { data: categoriesData } = useCategoriesQuery('all', '')
+  const categories = categoriesData?.categories || []
 
   const form = useForm<LabFormInput, any, LabFormOutput>({
     resolver: zodResolver(formSchema),
     defaultValues: {
       id: '', title: '', subtitle: '', logoUrl: '',
-      category: '', baseTokenPrice: 100, complexity: 'Intermediate',
+      category: '', categoryId: null, baseTokenPrice: 100, complexity: 'Intermediate',
       runtimeType: 'ide', runtimePort: 8080, runtimePath: '/workspace',
       containerApiEnabled: false, containerApiPort: null,
       taskDefinition: '', description: '', status: 'active',
@@ -59,6 +70,7 @@ export function LabActionDialog({ currentRow, mode, open, onOpenChange }: LabAct
         subtitle: currentRow.subtitle || '',
         logoUrl: currentRow.logoUrl || '',
         category: currentRow.category || '',
+        categoryId: currentRow.categoryId ?? null,
         baseTokenPrice: currentRow.baseTokenPrice ?? 100,
         complexity: currentRow.complexity || 'Intermediate',
         runtimeType: currentRow.runtimeType || 'ide',
@@ -75,7 +87,7 @@ export function LabActionDialog({ currentRow, mode, open, onOpenChange }: LabAct
     } else {
       form.reset({
         id: '', title: '', subtitle: '', logoUrl: '',
-        category: '', baseTokenPrice: 100, complexity: 'Intermediate',
+        category: '', categoryId: null, baseTokenPrice: 100, complexity: 'Intermediate',
         runtimeType: 'ide', runtimePort: 8080, runtimePath: '/workspace',
         containerApiEnabled: false, containerApiPort: null,
         taskDefinition: '', description: '', status: 'active',
@@ -135,7 +147,57 @@ export function LabActionDialog({ currentRow, mode, open, onOpenChange }: LabAct
                   <input {...form.register('subtitle')} placeholder="Brief subtitle" className={inputCls()} />
                 </Field>
                 <Field label="Category">
-                  <input {...form.register('category')} placeholder="e.g. Data Science" className={inputCls()} />
+                  <Select
+                    value={form.watch('categoryId') != null ? String(form.watch('categoryId')) : '__none__'}
+                    onValueChange={(val) => {
+                      if (!val || val === '__none__') {
+                        form.setValue('categoryId', null, { shouldDirty: true })
+                        form.setValue('category', '', { shouldDirty: true })
+                      } else {
+                        const cat = categories.find((c) => String(c.categoryId) === val)
+                        form.setValue('categoryId', Number(val), { shouldDirty: true })
+                        form.setValue('category', cat?.categoryName || '', { shouldDirty: true })
+                      }
+                    }}
+                  >
+                    <SelectTrigger
+                      aria-label="Select Category"
+                      className={cn(
+                        inputCls(),
+                        'w-full h-[38px] justify-between font-normal text-foreground shadow-none data-[state=open]:ring-2 data-[state=open]:ring-primary/40 data-[state=open]:border-primary'
+                      )}
+                    >
+                      <SelectValue placeholder="Select category" />
+                    </SelectTrigger>
+                    <SelectContent
+                      position="popper"
+                      sideOffset={6}
+                      className="z-[70] rounded-xl border border-border bg-card text-card-foreground shadow-xl p-1 max-h-60"
+                    >
+                      <SelectItem
+                        value="__none__"
+                        className="rounded-lg text-sm py-2 px-2.5 cursor-pointer focus:bg-primary/10 focus:text-primary"
+                      >
+                        {categories.length === 0 ? 'Uncategorized (No categories yet)' : 'Uncategorized'}
+                      </SelectItem>
+                      {categories.map((c) => (
+                        <SelectItem
+                          key={c.categoryId}
+                          value={String(c.categoryId)}
+                          className="rounded-lg text-sm py-2 px-2.5 cursor-pointer focus:bg-primary/10 focus:text-primary"
+                        >
+                          <span className="flex items-center gap-2">
+                            <span>{c.categoryName}</span>
+                            {!c.isActive && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                                Inactive
+                              </span>
+                            )}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </Field>
               </div>
               <div className="grid grid-cols-2 gap-4">

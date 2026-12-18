@@ -9,7 +9,9 @@ const mapApiToLab = (apiLab: Record<string, any>): Lab => ({
   title: (apiLab.title || 'Untitled') as string,
   subtitle: (apiLab.subtitle || '') as string,
   logoUrl: (apiLab.logoUrl || apiLab.logo || '') as string,
-  category: (apiLab.category || '') as string,
+  category: (apiLab.categoryName || apiLab.category || '') as string,
+  categoryId: apiLab.categoryId != null ? Number(apiLab.categoryId) : null,
+  categoryName: (apiLab.categoryName || null) as string | null,
   baseTokenPrice: (apiLab.baseTokenPrice != null ? Number(apiLab.baseTokenPrice) : (apiLab.pricePer60Tokens != null ? Number(apiLab.pricePer60Tokens) : 100)) as number,
   complexity: (apiLab.complexity || '') as string,
   runtimeType: (apiLab.runtimeType || apiLab.runtime?.type || 'ide') as string,
@@ -34,6 +36,7 @@ const mapLabToPayload = (lab: Partial<Lab>) => ({
   baseTokenPrice: lab.baseTokenPrice != null ? Number(lab.baseTokenPrice) : 100,
   complexity: lab.complexity || '',
   category: lab.category || '',
+  ...(lab.categoryId !== undefined ? { categoryId: lab.categoryId } : {}),
   // Omitted when undefined (lab edit): the backend then keeps the stored short description.
   ...(lab.description !== undefined ? { description: lab.description || '' } : {}),
   runtimeType: lab.runtimeType || 'ide',
@@ -86,6 +89,9 @@ export function useCreateLabMutation() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['owner-labs'] })
+      queryClient.invalidateQueries({ queryKey: ['owner-categories'] })
+      queryClient.invalidateQueries({ queryKey: ['owner-category-detail'] })
+      queryClient.invalidateQueries({ queryKey: ['owner-available-labs'] })
       toast.success('Lab created successfully!')
     },
     onError: (err: Error) => {
@@ -105,6 +111,9 @@ export function useUpdateLabMutation() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['owner-labs'] })
+      queryClient.invalidateQueries({ queryKey: ['owner-categories'] })
+      queryClient.invalidateQueries({ queryKey: ['owner-category-detail'] })
+      queryClient.invalidateQueries({ queryKey: ['owner-available-labs'] })
       toast.success('Lab updated successfully!')
     },
     onError: (err: Error) => {
@@ -140,6 +149,9 @@ export function useDeleteLabMutation() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['owner-labs'] })
+      queryClient.invalidateQueries({ queryKey: ['owner-categories'] })
+      queryClient.invalidateQueries({ queryKey: ['owner-category-detail'] })
+      queryClient.invalidateQueries({ queryKey: ['owner-available-labs'] })
       toast.success('Lab deleted successfully!')
     },
     onError: (err: Error) => {

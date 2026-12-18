@@ -1,6 +1,7 @@
 import { ok, notFound, serverError } from "../lib/apigw.js";
 import { labService } from "../services/labService.js";
 import { enrichLabWithCatalog, filterAndSortLabs, getCatalog } from "../services/labCatalog.js";
+import { attachLiveCategoriesToLabs } from "../services/categoryService.js";
 import { awsLabsInfra } from "../config/awsLabs.js";
 import { listAwsLabs } from "../services/awsLabs/awsLabService.js";
 
@@ -31,7 +32,9 @@ import { getLabDetails, getLabDetailFile } from "../services/labDetailsReadServi
 
 export const labsListHandler = async ({ queryStringParameters } = {}) => {
   try {
-    const labs = [...(await labService.getAllActive()), ...awsConsoleCatalogLabs()].map(enrichLabWithCatalog);
+    const rawLabs = [...(await labService.getAllActive()), ...awsConsoleCatalogLabs()];
+    const withCategories = await attachLiveCategoriesToLabs(rawLabs);
+    const labs = withCategories.map(enrichLabWithCatalog);
     return ok({
       labs: filterAndSortLabs(labs, queryStringParameters || {}),
       levels: getCatalog().levels,

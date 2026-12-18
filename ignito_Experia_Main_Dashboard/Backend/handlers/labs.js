@@ -53,6 +53,26 @@ export async function createLabHandler(req, res) {
       return res.status(400).json({ success: false, message: errorMsg });
     }
 
+    let resolvedCategoryId = undefined;
+    let resolvedCategoryName = body.category;
+    if (body.categoryId !== undefined) {
+      if (body.categoryId === null || body.categoryId === "") {
+        resolvedCategoryId = null;
+        resolvedCategoryName = null;
+      } else {
+        const catIdNum = Number(body.categoryId);
+        if (!Number.isInteger(catIdNum) || catIdNum <= 0) {
+          return res.status(400).json({ success: false, message: "Invalid categoryId" });
+        }
+        const catRow = await labService.findCategoryById(catIdNum);
+        if (!catRow) {
+          return res.status(400).json({ success: false, message: "Selected category does not exist" });
+        }
+        resolvedCategoryId = catRow.CategoryId;
+        resolvedCategoryName = catRow.CategoryName;
+      }
+    }
+
     const payload = {
       LabCode: body.labCode || body.id,
       Title: body.title,
@@ -62,7 +82,8 @@ export async function createLabHandler(req, res) {
         : (body.credits != null && body.credits !== "" 
             ? parseFloat(body.credits) 
             : (body.tokenCost != null && body.tokenCost !== "" ? parseFloat(body.tokenCost) : 100)),
-      Category: body.category,
+      Category: resolvedCategoryName,
+      CategoryId: resolvedCategoryId ?? null,
       Description: body.description,
       TaskDefinition: body.taskDefinition,
       RuntimeType: body.runtimeType,
@@ -95,6 +116,26 @@ export async function updateLabHandler(req, res) {
       return res.status(400).json({ success: false, message: errorMsg });
     }
 
+    let resolvedCategoryId = undefined;
+    let resolvedCategoryName = body.category;
+    if (body.categoryId !== undefined) {
+      if (body.categoryId === null || body.categoryId === "") {
+        resolvedCategoryId = null;
+        resolvedCategoryName = null;
+      } else {
+        const catIdNum = Number(body.categoryId);
+        if (!Number.isInteger(catIdNum) || catIdNum <= 0) {
+          return res.status(400).json({ success: false, message: "Invalid categoryId" });
+        }
+        const catRow = await labService.findCategoryById(catIdNum);
+        if (!catRow) {
+          return res.status(400).json({ success: false, message: "Selected category does not exist" });
+        }
+        resolvedCategoryId = catRow.CategoryId;
+        resolvedCategoryName = catRow.CategoryName;
+      }
+    }
+
     const payload = {
       LabCode: body.labCode || body.id,
       Title: body.title,
@@ -106,7 +147,8 @@ export async function updateLabHandler(req, res) {
             ? parseFloat(body.credits) 
             : (body.tokenCost != null && body.tokenCost !== "" ? parseFloat(body.tokenCost) : 100)),
       Complexity: body.complexity,
-      Category: body.category,
+      Category: resolvedCategoryName,
+      CategoryId: resolvedCategoryId,
       // undefined = keep the stored short description (edited in the Lab Details section).
       Description: body.description === undefined ? undefined : body.description,
       TaskDefinition: body.taskDefinition,
