@@ -264,6 +264,7 @@ export async function verifyDbConnection() {
     console.log("[DB] Tenant tables verified/created successfully.");
 
     await ensureLabDetailsTables(conn);
+    await ensureLabCategoriesTables(conn);
   } catch (err) {
     console.error("[DB] Failed to initialize database:", err.message);
     try {
@@ -303,6 +304,63 @@ export async function ensureLabDetailsTables(conn) {
     console.log("[DB] Lab details tables verified/created successfully.");
   } catch (err) {
     console.error("[DB] Could not create lab details tables:", err.message);
+  }
+}
+
+/**
+ * Lab categories (database/007_lab_categories.sql) + CategoryId column on labs.
+ * Idempotent and additive only: existing lab rows remain untouched with CategoryId = NULL.
+ */
+export async function ensureLabCategoriesTables(conn) {
+  try {
+    const sql = fs.readFileSync(new URL("../database/007_lab_categories.sql", import.meta.url), "utf8");
+    const statements = sql
+      .split("\n")
+      .filter((line) => !line.trim().startsWith("--"))
+      .join("\n")
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const statement of statements) {
+      await conn.query(statement);
+    }
+
+    // Add CategoryId column to labs if missing
+    try {
+      await conn.query("ALTER TABLE `labs` ADD COLUMN `CategoryId` BIGINT NULL AFTER `Category`;");
+    } catch (err) {
+      if (err.code !== "ER_DUP_FIELDNAME") {
+        console.warn(`[DB] labs.CategoryId column migration note: ${err.message}`);
+      }
+    }
+
+    // Add index on labs.CategoryId if missing
+    try {
+      await conn.query("ALTER TABLE `labs` ADD INDEX `IDX_labs_CategoryId` (`CategoryId`);");
+    } catch (err) {
+      if (err.code !== "ER_DUP_KEYNAME") {
+        console.warn(`[DB] labs IDX_labs_CategoryId index note: ${err.message}`);
+      }
+    }
+
+    // Add foreign key constraint if missing (ON DELETE SET NULL keeps labs safe as Uncategorized)
+    try {
+      const [fks] = await conn.query(
+        `SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'labs' AND COLUMN_NAME = 'CategoryId' AND REFERENCED_TABLE_NAME = 'lab_categories'`
+      );
+      if (!fks || fks.length === 0) {
+        await conn.query(
+          "ALTER TABLE `labs` ADD CONSTRAINT `FK_labs_CategoryId` FOREIGN KEY (`CategoryId`) REFERENCES `lab_categories` (`CategoryId`) ON DELETE SET NULL ON UPDATE CASCADE;"
+        );
+      }
+    } catch (err) {
+      console.warn(`[DB] labs FK_labs_CategoryId foreign key note: ${err.message}`);
+    }
+
+    console.log("[DB] Lab categories tables verified/created successfully.");
+  } catch (err) {
+    console.error("[DB] Could not create lab categories tables:", err.message);
   }
 }
 

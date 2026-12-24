@@ -1,5 +1,8 @@
 import {
   fetchLabs,
+  fetchCategories,
+  fetchCategoryCounts,
+  fetchLabsByCategory,
   fetchSubLabs,
   fetchLabDetails,
   fetchLabSessionStatus,
@@ -61,6 +64,9 @@ export interface JupyterStatus {
 
 export {
   fetchLabs,
+  fetchCategories,
+  fetchCategoryCounts,
+  fetchLabsByCategory,
   fetchSubLabs,
   fetchLabDetails,
   startLabSession,

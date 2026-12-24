@@ -136,7 +136,7 @@ const ACCESS_LABELS: Record<string, string> = {
 };
 
 export default function MyLabs() {
-  const { labs, levels, isLoading, error, loadLabs } = useLabStore();
+  const { labs, categories, levels, isLoading, error, loadLabs, loadCategories } = useLabStore();
   const [catalogFilters, setCatalogFilters] = useState<LabCatalogFilterState>(EMPTY_CATALOG_FILTERS);
   const [detailsLabId, setDetailsLabId] = useState<string | null>(null);
   const { auth } = useAuthStore();
@@ -213,7 +213,8 @@ export default function MyLabs() {
 
   useEffect(() => {
     loadLabs();
-  }, [loadLabs]);
+    loadCategories();
+  }, [loadLabs, loadCategories]);
 
   useEffect(() => {
     if (!user?.userId && !user?.email) return;
@@ -589,7 +590,9 @@ export default function MyLabs() {
                 availableTokens: remaining,
                 tokens: remaining,
                 subtitle: 'Purchased Lab Access',
-                category: match.category || 'Purchased Lab',
+                category: match.categoryName || match.category || 'Purchased Lab',
+                categoryId: match.categoryId ?? null,
+                categoryName: match.categoryName ?? null,
               });
             }
           }
@@ -677,7 +680,9 @@ export default function MyLabs() {
               result.push({
                 ...match,
                 subtitle: 'Purchased Lab Access',
-                category: match.category || 'Purchased Lab',
+                category: match.categoryName || match.category || 'Purchased Lab',
+                categoryId: match.categoryId ?? null,
+                categoryName: match.categoryName ?? null,
               });
             }
           } else if (tx.labName) {
@@ -1225,6 +1230,47 @@ export default function MyLabs() {
   const filteredDisplayLabs = useMemo(() => applyCatalogFilters(displayLabs, catalogFilters), [displayLabs, catalogFilters]);
   const filteredPurchasedLabs = useMemo(() => applyCatalogFilters(purchasedLabs, catalogFilters), [purchasedLabs, catalogFilters]);
 
+  const groupLabsByCategory = (items: any[]) => {
+    const orderByName = new Map<string, number>();
+    categories.forEach((c) => orderByName.set(c.categoryName, Number(c.displayOrder) || 0));
+
+    const groups = new Map<string, { title: string; order: number; labs: any[] }>();
+    const uncategorized: any[] = [];
+
+    items.forEach((lab) => {
+      const catName = lab.categoryName ? String(lab.categoryName).trim() : '';
+      if (!catName) {
+        uncategorized.push(lab);
+        return;
+      }
+      if (!groups.has(catName)) {
+        groups.set(catName, {
+          title: catName,
+          order: lab.categoryDisplayOrder ?? orderByName.get(catName) ?? 999,
+          labs: [],
+        });
+      }
+      groups.get(catName)!.labs.push(lab);
+    });
+
+    const sorted = Array.from(groups.values()).sort(
+      (a, b) => a.order - b.order || a.title.localeCompare(b.title)
+    );
+    if (uncategorized.length > 0) {
+      sorted.push({ title: 'Uncategorized', order: Number.MAX_SAFE_INTEGER, labs: uncategorized });
+    }
+    return sorted;
+  };
+
+  const groupedPurchasedLabs = useMemo(
+    () => groupLabsByCategory(filteredPurchasedLabs),
+    [filteredPurchasedLabs, categories]
+  );
+  const groupedDisplayLabs = useMemo(
+    () => groupLabsByCategory(filteredDisplayLabs),
+    [filteredDisplayLabs, categories]
+  );
+
   const completedLabIds = useMemo(() => {
     const uid = String(user?.userId || user?.email || '');
     return new Set(getSavedLabActivities(uid).filter((a) => a.status === 'Completed').map((a) => a.id));
@@ -1349,22 +1395,36 @@ export default function MyLabs() {
                     </div>
 
                     {filteredPurchasedLabs.length > 0 ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5 lg:gap-6">
-                        {filteredPurchasedLabs.map((lab: any) => (
-                          <LabCard
-                            key={lab.id}
-                            lab={lab}
-                            onStart={handleStartLab}
-                            onResume={handleResumeLab}
-                            onStop={handleStopLabClick}
-                            onDetails={handleViewDetails}
-                            onPurchase={handlePurchaseTokens}
-                            activeSession={isLabActive(lab) ? activeSession : undefined}
-                            elapsedTime={isLabActive(lab) ? elapsedTime || undefined : undefined}
-                            isStarting={startingLabId === lab.id}
-                            isStopping={stoppingLabId === lab.id}
-                            userCredits={user?.credits}
-                          />
+                      <div className="space-y-8">
+                        {groupedPurchasedLabs.map((group) => (
+                          <div key={group.title} className="space-y-4">
+                            <div className="flex items-center justify-between border-b border-border/50 pb-2">
+                              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                                {group.title}
+                              </h3>
+                              <span className="text-xs font-semibold text-muted-foreground">
+                                {group.labs.length} Lab{group.labs.length === 1 ? '' : 's'}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5 lg:gap-6">
+                              {group.labs.map((lab: any) => (
+                                <LabCard
+                                  key={lab.id}
+                                  lab={lab}
+                                  onStart={handleStartLab}
+                                  onResume={handleResumeLab}
+                                  onStop={handleStopLabClick}
+                                  onDetails={handleViewDetails}
+                                  onPurchase={handlePurchaseTokens}
+                                  activeSession={isLabActive(lab) ? activeSession : undefined}
+                                  elapsedTime={isLabActive(lab) ? elapsedTime || undefined : undefined}
+                                  isStarting={startingLabId === lab.id}
+                                  isStopping={stoppingLabId === lab.id}
+                                  userCredits={user?.credits}
+                                />
+                              ))}
+                            </div>
+                          </div>
                         ))}
                       </div>
                     ) : (
@@ -1394,22 +1454,36 @@ export default function MyLabs() {
                       </p>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5 lg:gap-6">
-                      {filteredDisplayLabs.map((lab: any, idx: number) => (
-                        <LabCard
-                          key={`${lab.courseCode || 'course'}-${lab.id || idx}`}
-                          lab={lab}
-                          onStart={handleStartLab}
-                          onResume={handleResumeLab}
-                          onStop={handleStopLabClick}
-                          onDetails={handleViewDetails}
-                          onPurchase={handlePurchaseTokens}
-                          activeSession={isLabActive(lab) ? activeSession : undefined}
-                          elapsedTime={isLabActive(lab) ? elapsedTime || undefined : undefined}
-                          isStarting={startingLabId === lab.id}
-                          isStopping={stoppingLabId === lab.id}
-                          userCredits={user?.credits}
-                        />
+                    <div className="space-y-8">
+                      {groupedDisplayLabs.map((group) => (
+                        <div key={group.title} className="space-y-4">
+                          <div className="flex items-center justify-between border-b border-border/50 pb-2">
+                            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                              {group.title}
+                            </h3>
+                            <span className="text-xs font-semibold text-muted-foreground">
+                              {group.labs.length} Lab{group.labs.length === 1 ? '' : 's'}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5 lg:gap-6">
+                            {group.labs.map((lab: any, idx: number) => (
+                              <LabCard
+                                key={`${lab.courseCode || 'course'}-${lab.id || idx}`}
+                                lab={lab}
+                                onStart={handleStartLab}
+                                onResume={handleResumeLab}
+                                onStop={handleStopLabClick}
+                                onDetails={handleViewDetails}
+                                onPurchase={handlePurchaseTokens}
+                                activeSession={isLabActive(lab) ? activeSession : undefined}
+                                elapsedTime={isLabActive(lab) ? elapsedTime || undefined : undefined}
+                                isStarting={startingLabId === lab.id}
+                                isStopping={stoppingLabId === lab.id}
+                                userCredits={user?.credits}
+                              />
+                            ))}
+                          </div>
+                        </div>
                       ))}
                     </div>
                   )

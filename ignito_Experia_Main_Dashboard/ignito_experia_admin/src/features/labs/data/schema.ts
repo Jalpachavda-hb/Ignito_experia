@@ -14,6 +14,8 @@ export const labSchema = z.object({
   subtitle: z.string().optional().default(''),
   logoUrl: z.string().optional().default(''),
   category: z.string().optional().default(''),
+  categoryId: z.number().nullable().optional().default(null),
+  categoryName: z.string().nullable().optional().default(null),
   baseTokenPrice: z.number().min(0).default(100),
   complexity: z.string().optional().default(''),
   runtimeType: z.string().min(1, 'Runtime Type is required.'),

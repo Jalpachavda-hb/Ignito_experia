@@ -53,12 +53,27 @@ export async function loadLabCatalog({ db = pool, force = false } = {}) {
   if (!force && catalogCache.rows && now - catalogCache.at < CATALOG_TTL_MS) return catalogCache.rows;
   if (catalogCache.pending) return catalogCache.pending;
   catalogCache.pending = (async () => {
-    const [rows] = await db.query(
-      `SELECT \`LabId\`, \`LabCode\`, \`Title\`, \`Subtitle\`, \`Semester\`, \`Logo\`, \`BaseTokenPrice\`, \`Complexity\`,
-              \`Category\`, \`Description\`, \`RuntimeType\`, \`DisplayOrder\`, \`Status\`, \`IsDeleted\`
-       FROM \`ignito_experia_owner\`.\`labs\`
-       WHERE \`IsDeleted\` = 0`
-    );
+    let rows;
+    try {
+      const [joinedRows] = await db.query(
+        `SELECT l.\`LabId\`, l.\`LabCode\`, l.\`Title\`, l.\`Subtitle\`, l.\`Semester\`, l.\`Logo\`, l.\`BaseTokenPrice\`, l.\`Complexity\`,
+                l.\`Category\`, l.\`CategoryId\`, l.\`Description\`, l.\`RuntimeType\`, l.\`DisplayOrder\`, l.\`Status\`, l.\`IsDeleted\`,
+                c.\`CategoryName\` AS \`JoinedCategoryName\`, c.\`Image\` AS \`CategoryImage\`,
+                c.\`DisplayOrder\` AS \`CategoryDisplayOrder\`, c.\`IsActive\` AS \`CategoryIsActive\`
+         FROM \`ignito_experia_owner\`.\`labs\` l
+         LEFT JOIN \`ignito_experia_owner\`.\`lab_categories\` c ON l.\`CategoryId\` = c.\`CategoryId\`
+         WHERE l.\`IsDeleted\` = 0`
+      );
+      rows = joinedRows;
+    } catch (err) {
+      const [fallbackRows] = await db.query(
+        `SELECT \`LabId\`, \`LabCode\`, \`Title\`, \`Subtitle\`, \`Semester\`, \`Logo\`, \`BaseTokenPrice\`, \`Complexity\`,
+                \`Category\`, \`Description\`, \`RuntimeType\`, \`DisplayOrder\`, \`Status\`, \`IsDeleted\`
+         FROM \`ignito_experia_owner\`.\`labs\`
+         WHERE \`IsDeleted\` = 0`
+      );
+      rows = fallbackRows;
+    }
     catalogCache = { at: Date.now(), rows, pending: null };
     return rows;
   })().catch((err) => {
@@ -223,6 +238,9 @@ export function mergeLabAccess({ catalog, universityRows = [], wallets = [], pur
     const purchased = entry.sources.has("purchased");
     const accessSource = university && purchased ? "both" : university ? "university" : purchased ? "purchased" : "granted";
     const hasTokens = entry.remainingTokens > 0;
+    const isCatActive = lab.CategoryId != null && lab.JoinedCategoryName != null && Boolean(lab.CategoryIsActive);
+    const categoryId = isCatActive ? Number(lab.CategoryId) : null;
+    const categoryName = isCatActive ? lab.JoinedCategoryName : null;
     result.push({
       id: lab.LabCode,
       labId: lab.LabCode,
@@ -232,7 +250,11 @@ export function mergeLabAccess({ catalog, universityRows = [], wallets = [], pur
       subtitle: lab.Subtitle || "",
       semester: lab.Semester || "",
       logo: lab.Logo || "",
-      category: lab.Category || "",
+      category: categoryName || lab.Category || "",
+      categoryId,
+      categoryName,
+      categoryImage: isCatActive ? (lab.CategoryImage || null) : null,
+      categoryDisplayOrder: isCatActive && lab.CategoryDisplayOrder != null ? Number(lab.CategoryDisplayOrder) : null,
       complexity: lab.Complexity || "",
       description: lab.Description || "",
       runtimeType: lab.RuntimeType || "",

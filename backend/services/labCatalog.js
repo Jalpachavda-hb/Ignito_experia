@@ -97,7 +97,11 @@ export const enrichLabWithCatalog = (lab) => {
   return {
     ...lab,
     title: entry?.title || lab.title,
-    category: entry?.category || lab.category,
+    category: lab.categoryName || entry?.category || lab.category,
+    categoryId: lab.categoryId ?? null,
+    categoryName: lab.categoryName ?? null,
+    categoryImage: lab.categoryImage ?? null,
+    categoryDisplayOrder: lab.categoryDisplayOrder ?? null,
     durationMinutes: entry?.durationMinutes ?? lab.durationMinutes,
     level,
     levelLabel: levelInfo.label,
@@ -143,16 +147,30 @@ const parseList = (value) =>
     .filter(Boolean);
 
 /**
- * Applies GET /labs filters (?level=foundation,intermediate&kind=aws-console) and hides retired
+ * Applies GET /labs filters (?level=foundation,intermediate&kind=aws-console&categoryId=1) and hides retired
  * labs. Sorted by level order, then title.
  */
 export const filterAndSortLabs = (labs, query = {}) => {
   const levels = parseList(query.level);
   const kinds = parseList(query.kind);
+  const rawCategoryId = query.categoryId != null ? String(query.categoryId).trim().toLowerCase() : "";
+  const rawCategory = query.category != null ? String(query.category).trim().toLowerCase() : "";
+
   return labs
     .filter((l) => l.catalogStatus !== "retired")
     .filter((l) => !levels.length || levels.includes(l.level))
     .filter((l) => !kinds.length || kinds.includes(String(l.kind).toLowerCase()))
+    .filter((l) => {
+      if (!rawCategoryId || rawCategoryId === "all") return true;
+      if (rawCategoryId === "uncategorized") return l.categoryId == null;
+      const numericId = Number(rawCategoryId);
+      return Number.isInteger(numericId) && Number(l.categoryId) === numericId;
+    })
+    .filter((l) => {
+      if (!rawCategory || rawCategory === "all") return true;
+      if (rawCategory === "uncategorized") return l.categoryId == null;
+      return String(l.categoryName || l.category || "").toLowerCase() === rawCategory;
+    })
     .sort((a, b) => (a.levelOrder - b.levelOrder) || String(a.title).localeCompare(String(b.title)));
 };
 
