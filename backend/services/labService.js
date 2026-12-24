@@ -1,5 +1,6 @@
 import { labRepository } from "../repositories/labRepository.js";
 import { legacyIdsFor } from "../lib/labAliases.js";
+import { isFreeAccessType, normalizeLabAccessType } from "../lib/labAccessType.js";
 
 const OWNER_API_URL = (process.env.OWNER_API_URL || "http://localhost:4000").replace(/\/+$/, "");
 const FETCH_TIMEOUT_MS = parseInt(process.env.OWNER_API_TIMEOUT_MS || "5000", 10);
@@ -66,6 +67,10 @@ const normalizeLabObject = (lab) => {
     credits: lab.credits ?? lab.Credits ?? (lab.baseTokenPrice != null ? Number(lab.baseTokenPrice) : (lab.BaseTokenPrice != null ? Number(lab.BaseTokenPrice) : 0)),
     baseTokenPrice: lab.baseTokenPrice != null ? Number(lab.baseTokenPrice) : (lab.BaseTokenPrice != null ? Number(lab.BaseTokenPrice) : (lab.credits != null ? Number(lab.credits) : (lab.tokenCost != null ? Number(lab.tokenCost) : 100))),
     pricePer60Tokens: lab.baseTokenPrice != null ? Number(lab.baseTokenPrice) : (lab.BaseTokenPrice != null ? Number(lab.BaseTokenPrice) : (lab.credits != null ? Number(lab.credits) : (lab.tokenCost != null ? Number(lab.tokenCost) : 100))),
+    // Display only (the start handler re-reads AccessType from the database). Named labAccessType
+    // because the student UI already uses accessType for university/personal.
+    labAccessType: normalizeLabAccessType(lab.AccessType ?? lab.accessType ?? lab.labAccessType),
+    isFree: isFreeAccessType(lab.AccessType ?? lab.accessType ?? lab.labAccessType),
     complexity: lab.complexity || lab.Complexity || "Intermediate",
     category: categoryName || lab.category || lab.Category || "Development",
     categoryId,

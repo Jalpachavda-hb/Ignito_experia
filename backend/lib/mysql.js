@@ -225,6 +225,8 @@ async function ensureLabSessionsTableAndColumns(connection) {
     { name: 'BillingWorkerId', ddl: 'ADD COLUMN `BillingWorkerId` VARCHAR(100) NULL' },
     // Why the session ended (lib/sessionEndReason.js). Nullable, additive; see database/028.
     { name: 'EndReason', ddl: 'ADD COLUMN `EndReason` VARCHAR(32) NULL' },
+    // Lab access type when the session started (FREE = never billed). Nullable; see database/030.
+    { name: 'AccessType', ddl: 'ADD COLUMN `AccessType` VARCHAR(8) NULL' },
   ];
 
   for (const { name, ddl } of columnsToAdd) {

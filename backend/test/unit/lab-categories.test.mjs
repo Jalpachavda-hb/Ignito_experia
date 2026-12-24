@@ -77,17 +77,17 @@ test("student categories API returns only active categories and accurate counts 
       { id: 2, name: "Data Science", count: 1 },
     ]
   );
-  // linux-lab (CategoryId=null) + java-lab (inactive category 3) = 2 uncategorized visible labs
-  assert.equal(body.uncategorizedCount, 2);
-  assert.equal(body.totalLabs, 4);
+  // linux-lab (CategoryId=null) + java-lab (inactive category 3) + built-in chemistry, physics & mathematics labs = 5 uncategorized visible labs
+  assert.equal(body.uncategorizedCount, 5);
+  assert.equal(body.totalLabs, 7);
 });
 
 test("student category counts endpoint matches active category & uncategorized counts", async () => {
   const res = await categoriesCountsHandler({});
   assert.equal(res.statusCode, 200);
   const body = typeof res.body === "string" ? JSON.parse(res.body) : res.body;
-  assert.equal(body.totalLabs, 4);
-  assert.equal(body.uncategorizedCount, 2);
+  assert.equal(body.totalLabs, 7);
+  assert.equal(body.uncategorizedCount, 5);
   assert.equal(body.counts.length, 2);
 });
 
@@ -101,8 +101,8 @@ test("student category labs endpoint filters by active category, uncategorized, 
   const uncatRes = await categoryLabsHandler({ pathParameters: { categoryId: "uncategorized" }, queryStringParameters: {} });
   assert.equal(uncatRes.statusCode, 200);
   const uncatBody = typeof uncatRes.body === "string" ? JSON.parse(uncatRes.body) : uncatRes.body;
-  assert.equal(uncatBody.labs.length, 2);
-  assert.deepEqual(uncatBody.labs.map((l) => l.id).sort(), ["java-lab", "linux-lab"]);
+  assert.equal(uncatBody.labs.length, 5);
+  assert.deepEqual(uncatBody.labs.map((l) => l.id).sort(), ["chemistry-virtual-lab", "java-lab", "linux-lab", "mathematics-virtual-lab", "physics-virtual-lab"]);
 
   const inactiveRes = await categoryLabsHandler({ pathParameters: { categoryId: "3" }, queryStringParameters: {} });
   assert.equal(inactiveRes.statusCode, 404);
@@ -112,7 +112,7 @@ test("GET /labs returns labs with live categoryId/categoryName and supports ?cat
   const allRes = await labsListHandler({ queryStringParameters: {} });
   assert.equal(allRes.statusCode, 200);
   const allBody = typeof allRes.body === "string" ? JSON.parse(allRes.body) : allRes.body;
-  assert.equal(allBody.labs.length, 4);
+  assert.equal(allBody.labs.length, 7);
   const java = allBody.labs.find((l) => l.id === "java-lab");
   assert.equal(java.categoryId, null);
   assert.equal(java.categoryName, null);

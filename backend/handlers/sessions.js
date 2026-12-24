@@ -3,6 +3,7 @@ import { ok } from "../lib/apigw.js";
 import { HttpError, badRequest, forbidden, notFound, unauthorized } from "../lib/errors.js";
 import { canonicalLabType } from "../lib/labTypeMapper.js";
 import { getLabById, resolveLabAlias } from "../config/labs.js";
+import { getCatalogInfra } from "../services/labCatalog.js";
 import { getExpectedReadySeconds } from "../config/labStartup.js";
 import { claimWarmTask, refillSoon } from "../services/warmPoolService.js";
 import labSessionRepository from "../repositories/LabSessionRepository.js";
@@ -41,7 +42,8 @@ import { getCatalogEntry } from "../services/labCatalog.js";
 const recordEndReason = (sessionId, reason) =>
   Promise.resolve(labSessionRepository.setEndReason?.(sessionId, reason)).catch(() => false);
 import { applyRuntimeReadiness } from "../services/sessionReadiness.js";
-import studentLabAccessService, { invalidateStudentLabAccess } from "../services/StudentLabAccessService.js";
+import studentLabAccessService, { invalidateStudentLabAccess, getCatalogLabFresh } from "../services/StudentLabAccessService.js";
+import { LAB_ACCESS_TYPES, isFreeAccessType, freeLabSessionMinutes } from "../lib/labAccessType.js";
 
 function calculateRemainingSeconds(expiresAt) {
   if (!expiresAt) return 0;
@@ -101,8 +103,21 @@ export const sessionsStartHandler = async ({ body, auth }) => {
   // Only needed when the student has no tokens for this lab: a university-assigned lab then gets
   // its course credit; any other lab is refused. Values from the request body are never used.
   const isAdminCaller = auth?.role?.includes('Super Admin') || auth?.role?.includes('Tenant Admin') || auth?.authType === 'ADMIN';
+
+  // FREE / PAID comes only from the owner catalog row, read from the database now. Nothing in the
+  // request body (accessType, isFree, tokens, ...) is consulted. If the lookup fails the lab is
+  // treated as PAID, so the existing token checks apply.
+  const catalogLab = await getCatalogLabFresh(labId).catch((err) => {
+    console.warn("[sessionsStartHandler] catalog access-type lookup failed:", err.message);
+    return null;
+  });
+  const isFreeLab = Boolean(catalogLab) && isFreeAccessType(catalogLab.AccessType);
+  if (isFreeLab && String(catalogLab.Status || "").toLowerCase() !== "active") {
+    throw forbidden(`Lab '${lab.title || labId}' is not available right now.`);
+  }
+
   let preAccess = null;
-  if (!isAdminCaller) {
+  if (!isAdminCaller && !isFreeLab) {
     const preWallet = await studentLabTokenWalletRepository.getWallet(tenantId, userId, labId, auth?.email).catch(() => null);
     if (Number(preWallet?.RemainingTokens || 0) <= 0) {
       preAccess = await studentLabAccessService.getLabAccess(auth, labId).catch((err) => {
@@ -242,13 +257,14 @@ export const sessionsStartHandler = async ({ body, auth }) => {
       throw badRequest("You already have an active lab session. Please stop or complete the current session before starting another lab.");
     }
 
-    // Lock lab-specific token wallet FOR UPDATE
-    let labWallet = await studentLabTokenWalletRepository.getWalletForUpdate(tenantId, userId, labId, auth?.email, connection);
+    // FREE lab: the token wallet is neither read nor locked, nothing is checked or deducted.
+    // PAID lab: lock lab-specific token wallet FOR UPDATE (existing flow, unchanged).
+    let labWallet = isFreeLab ? null : await studentLabTokenWalletRepository.getWalletForUpdate(tenantId, userId, labId, auth?.email, connection);
     let remainingTokens = Number(labWallet?.RemainingTokens || 0);
 
     const isAdmin = auth?.role?.includes('Super Admin') || auth?.role?.includes('Tenant Admin') || auth?.authType === 'ADMIN';
 
-    if (!isAdmin && remainingTokens <= 0) {
+    if (!isFreeLab && !isAdmin && remainingTokens <= 0) {
       // Course credit only for a lab the backend confirmed as university-assigned to this student.
       const universityAccess = Boolean(preAccess?.access?.viaUniversity) && preAccess?.status === 'active';
 
@@ -281,7 +297,8 @@ export const sessionsStartHandler = async ({ body, auth }) => {
       }
     }
 
-    const sessionTokens = remainingTokens > 0 ? remainingTokens : 60; // Admin fallback duration
+    // FREE: the lab's session length (no tokens). PAID: the wallet balance, admin fallback 60.
+    const sessionTokens = isFreeLab ? freeLabSessionMinutes(lab) : (remainingTokens > 0 ? remainingTokens : 60);
     const startedAtDate = new Date();
     const tokenExpiryAtDate = new Date(startedAtDate.getTime() + sessionTokens * 60 * 1000);
 
@@ -350,6 +367,11 @@ export const sessionsStartHandler = async ({ body, auth }) => {
       subtype: dotnetSubtype,
       status: 'STARTING'
     }, connection);
+    // Snapshot for the billing worker: a FREE session is never charged, even if the Owner
+    // switches the lab to PAID while it runs. Best effort (column added at startup, see 030).
+    await Promise.resolve(
+      labSessionRepository.setAccessType?.(sessionId, isFreeLab ? LAB_ACCESS_TYPES.FREE : LAB_ACCESS_TYPES.PAID, connection)
+    ).catch(() => false);
 
     const startedIso = new Date(dbSession.StartedAt).toISOString();
     const expiresIso = new Date(tokenExpiryAtDate).toISOString();
@@ -374,9 +396,19 @@ export const sessionsStartHandler = async ({ body, auth }) => {
     throw err;
   }
 
-  // 3. Post-Commit: Launch Container / ECS Task
-  if (!isEcsEnabled()) {
-    // Local mock environment -> Mark RUNNING and initialize LastBilledAt = NOW(), UnbilledSeconds = 0, TokenExpiryAt
+  // 3. Post-Commit: Launch Container / ECS Task (or start direct browser simulation session with token billing)
+  const labRuntimeType = String(lab.runtime?.type || lab.RuntimeType || lab.runtimeType || "").toLowerCase().trim();
+  const hasTaskDef = Boolean(String(lab.taskDefinition || lab.TaskDefinition || "").trim());
+  const catalogInfra = getCatalogInfra(lab?.id || labId);
+  const hasCatalogTaskDef = Boolean(catalogInfra?.taskDefinitionFamily);
+  const labDescriptor = `${lab.id || lab.labCode || labId} ${lab.title || ""} ${lab.category || ""} ${lab.categoryName || ""}`;
+  const isBrowserSimulationLab =
+    labRuntimeType === "browser" ||
+    Boolean(lab.noTaskDefinition) ||
+    (!hasTaskDef && !hasCatalogTaskDef && /physics|physical|chemistry|chem|biology|science|virtual|simulat/i.test(labDescriptor));
+
+  if (!isEcsEnabled() || isBrowserSimulationLab) {
+    // No Docker / ECS container needed -> Mark RUNNING immediately and initialize real-time minute/token billing
     const now = new Date();
     const sessionTokens = dbSession.AllocatedCredits || 60;
     const tokenExpiryAt = new Date(now.getTime() + sessionTokens * 60 * 1000);
@@ -394,18 +426,22 @@ export const sessionsStartHandler = async ({ body, auth }) => {
       memorySess.status = "running";
       memorySess.startedAt = now.toISOString();
       memorySess.expiresAt = tokenExpiryAt.toISOString();
+      memorySess.isSimulationOnly = isBrowserSimulationLab;
       await saveSession(memorySess);
     }
     return ok({
       sessionId: dbSession.SessionId,
       status: 'RUNNING',
+      isSimulationOnly: isBrowserSimulationLab,
       startedAt: now,
       expiresAt: tokenExpiryAt,
       remainingSeconds: calculateRemainingSeconds(tokenExpiryAt),
       allocatedCredits: dbSession.AllocatedCredits,
       allocatedDurationMinutes: dbSession.AllocatedDurationMinutes,
       dotnetSubtype: dotnetSubtype || dbSession.Subtype || null,
-      message: 'Lab environment is running.'
+      message: isBrowserSimulationLab
+        ? 'Simulation lab session started. Token timer is active.'
+        : 'Lab environment is running.'
     });
   }
 
@@ -682,6 +718,12 @@ export const sessionsExtendHandler = async ({ pathParameters, body, auth }) => {
 
   const lab = await getLabById(dbSession.LabId);
   if (!lab) throw notFound("Lab not found");
+
+  // A FREE session is never charged, so it is not extended with paid credits either; the
+  // student simply starts the lab again when the session ends.
+  if (await Promise.resolve(usageBillingService.isFreeLabSession?.(dbSession)).catch(() => false)) {
+    throw badRequest("This is a free lab. It does not need extending: start the lab again when the session ends.");
+  }
 
   const creditCost = Number(lab.creditCost || lab.credits || 0);
   const baseDurationMinutes = Number(lab.durationMinutes || lab.duration || 60);

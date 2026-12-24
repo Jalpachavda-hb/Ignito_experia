@@ -1,4 +1,7 @@
 import { createHandler } from "./lib/apigw.js";
+import { CHEMISTRY_ROUTES } from "./handlers/chemistry.js";
+import { PHYSICS_ROUTES } from "./handlers/physics.js";
+import { SCIENCE_ROUTES } from "./handlers/science.js";
 import { healthHandler, databaseHealthHandler } from "./handlers/health.js";
 import {
   authRegisterHandler,
@@ -338,6 +341,15 @@ export const ROUTES = [
   { method: "GET", path: "/student/labs/:labId/tokens", handler: studentLabSingleTokenBalanceHandler, auth: true },
   { method: "GET", path: "/student/lab-token-packages", handler: studentAvailableTokenPackagesHandler, auth: true },
   { method: "GET", path: "/student/lab-token-usage", handler: studentLabTokenUsageHandler, auth: true },
+
+  // Chemistry Virtual Laboratory (browser simulation; no containers)
+  ...CHEMISTRY_ROUTES,
+
+  // Physics Virtual Laboratory (3D browser simulation; no containers, no assessments)
+  ...PHYSICS_ROUTES,
+
+  // 3D Science Lab (Chemistry + Physics WebGL simulations): owner availability/description overrides only
+  ...SCIENCE_ROUTES,
 ];
 
 export const lambdaHandlers = Object.fromEntries(

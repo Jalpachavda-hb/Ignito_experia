@@ -17,6 +17,10 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+      // The chemistry engine is shared with the API, which replays and grades the same calculations.
+      '@chemistry': path.resolve(__dirname, '../backend/chemistry'),
+      // Science-lab simulation definitions (pure data), shared with the student and owner APIs.
+      '@science': path.resolve(__dirname, '../backend/science'),
     },
   },
   build: {
@@ -27,5 +31,7 @@ export default defineConfig({
     port: 5173,
     strictPort: false,
     allowedHosts: true,
+    // Nothing else of the backend is served to the browser.
+    fs: { allow: [__dirname, path.resolve(__dirname, '../backend/chemistry'), path.resolve(__dirname, '../backend/science')] },
   },
 })
