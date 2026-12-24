@@ -15,6 +15,7 @@ import { canonicalLabType } from "../lib/labTypeMapper.js";
 import { getContainerPort } from "../lib/labTools.js";
 import { getLabSecurityGroups } from "../config/labStartup.js";
 import { getCatalogInfra } from "./labCatalog.js";
+import { getRunTimeouts } from "./ExecutionService.js";
 import { getPresignedUrl } from "./containerClient.js";
 import { dotnetStarterKey, normalizeDotnetSubtype } from "./dotnetProjectSwitch.js";
 import fs from "fs";
@@ -236,14 +237,15 @@ export const startEcsTask = async ({ labId, sessionId, sessionToken, jupyterToke
   }
 
   const port = await getContainerPort(labId);
+  const { containerMs } = getRunTimeouts(labType);
   const environment = [
     { name: "SESSION_ID", value: sessionId },
     { name: "SESSION_TOKEN", value: sessionToken },
     { name: "LAB_TYPE", value: labType },
     { name: "LAB_SERVER_PORT", value: String(port) },
     { name: "LAB_WORKSPACE", value: "/tmp/workspace" },
-    { name: "EXECUTE_TIMEOUT_MS", value: "360000" },
-    { name: "EXECUTION_TIMEOUT_MS", value: "360000" },
+    { name: "EXECUTE_TIMEOUT_MS", value: String(containerMs) },
+    { name: "EXECUTION_TIMEOUT_MS", value: String(containerMs) },
     { name: "TIMEOUT", value: "3600" },
   ];
 
@@ -405,8 +407,8 @@ export const startWarmPoolTask = async ({ labId, claimSecret }) => {
               { name: "LAB_TYPE", value: labType },
               { name: "LAB_SERVER_PORT", value: String(port) },
               { name: "LAB_WORKSPACE", value: "/tmp/workspace" },
-              { name: "EXECUTE_TIMEOUT_MS", value: "360000" },
-              { name: "EXECUTION_TIMEOUT_MS", value: "360000" },
+              { name: "EXECUTE_TIMEOUT_MS", value: String(getRunTimeouts(labType).containerMs) },
+              { name: "EXECUTION_TIMEOUT_MS", value: String(getRunTimeouts(labType).containerMs) },
               { name: "TIMEOUT", value: "3600" },
               { name: "WARM_POOL_CLAIM_SECRET", value: claimSecret },
               // Same boot-time settings the cold path passes for these lab types.

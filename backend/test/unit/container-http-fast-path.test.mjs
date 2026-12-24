@@ -172,14 +172,44 @@ test("saveToContainer tries /api/save then POST /execute when /save returns 404"
   await containerClient.saveToContainer(cppSession(), { path: "/workspace/main.cpp", content: "int main(){}" });
   assert.deepEqual(requests.map((r) => r.url), ["/save", "/api/save", "/execute"]);
   assert.equal(ssmCalls, 0);
+
+  reset();
+  apiSaveMode = "ok";
+  executeReply = () => ({ success: true, output: "SUCCESS\n" });
+  await containerClient.saveToContainer(
+    { sessionId: "shell-1", labId: "shell-scripting-lab", labType: "shell-scripting", publicIp: "127.0.0.1" },
+    { path: "/workspace/script.sh", content: "#!/bin/bash\r\necho hi\r\n" }
+  );
+  const saveReq = JSON.parse(requests.find((r) => r.url === "/api/save").body || "{}");
+  assert.equal(saveReq.content, "#!/bin/bash\necho hi\n");
+  const mirrorReq = JSON.parse(requests.find((r) => r.url === "/execute").body || "{}");
+  assert.ok(mirrorReq.content.includes("/workspace/script.sh"));
+  assert.ok(mirrorReq.content.includes("/tmp/workspace/workspace/script.sh"));
 });
 
 test("deleteFromContainer uses HTTP POST /execute when DELETE /file returns 404", async () => {
   reset();
   executeReply = () => ({ success: true, output: "SUCCESS\n" });
   await containerClient.deleteFromContainer(cppSession(), "/workspace/main.cpp");
-  assert.equal(requests.some((r) => r.url === "/execute"), true);
+  const execReq = requests.find((r) => r.url === "/execute");
+  assert.ok(execReq, "expected /execute request for delete");
+  const execBody = JSON.parse(execReq.body || "{}");
+  assert.ok(execBody.content.includes("/tmp/workspace/workspace/main.cpp"));
+  assert.ok(execBody.content.includes("/workspace/main.cpp"));
   assert.equal(ssmCalls, 0);
+});
+
+test("renameInContainer updates both /tmp/workspace/workspace and /workspace", async () => {
+  reset();
+  executeReply = () => ({ success: true, output: "SUCCESS\n" });
+  const res = await containerClient.renameInContainer(cppSession(), "/workspace/old.py", "/workspace/new.py");
+  assert.equal(res.success, true);
+  const execReq = requests.find((r) => r.url === "/execute");
+  assert.ok(execReq, "expected /execute request for rename");
+  const execBody = JSON.parse(execReq.body || "{}");
+  assert.ok(execBody.content.includes('for ROOT in "/tmp/workspace/workspace" "/workspace"'));
+  assert.ok(execBody.content.includes('CLEAN_SRC="old.py"'));
+  assert.ok(execBody.content.includes('CLEAN_DEST="new.py"'));
 });
 
 test("bootstrap on non-template lab (cpp-lab) finishes READY immediately with filesIndexed=true and no SSM", async () => {
@@ -261,7 +291,13 @@ test("cpp-lab specialized runner ignoring shell falls back to native C++ save an
 
   await containerClient.saveToContainer(cppSession(), { path: "/workspace/main.cpp", content: "int main(){return 0;}" });
   await containerClient.deleteFromContainer(cppSession(), "/workspace/main.cpp");
-  assert.equal(requests.some((r) => r.url === "/execute"), true);
+  const cppDeleteReq = requests
+    .filter((r) => r.url === "/execute")
+    .map((r) => JSON.parse(r.body || "{}"))
+    .find((p) => p.language === "cpp" && p.path?.endsWith("delete_file.cpp"));
+  assert.ok(cppDeleteReq, "expected native C++ delete fallback request");
+  assert.ok(cppDeleteReq.content.includes("/tmp/workspace/workspace/main.cpp"));
+  assert.ok(cppDeleteReq.content.includes("/workspace/main.cpp"));
   assert.equal(ssmCalls, 0);
 });
 

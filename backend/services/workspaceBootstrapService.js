@@ -131,6 +131,10 @@ const getTemplateConfig = (session, lab) => {
   }
 
   if (isDataScience) {
+    const runtimeType = String(lab?.runtime?.type || lab?.RuntimeType || lab?.runtimeType || session?.runtimeType || "").toLowerCase();
+    if (runtimeType === "ide") {
+      return null;
+    }
     return {
       assetKey: "lab-assets/datascience/notebook/latest.tar.gz",
       requiredFiles: ["lab.ipynb"],

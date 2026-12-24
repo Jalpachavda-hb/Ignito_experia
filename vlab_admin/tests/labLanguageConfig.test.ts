@@ -78,6 +78,17 @@ test('getLabExtensionRules separates csharp from dotnet, data-analytics from big
   assert.ok(analytics.extensions.includes('py'));
   assert.ok(!analytics.extensions.includes('parquet'));
 
+  const datascience = getLabExtensionRules('Data Science-I', 'data-science-lab');
+  assert.equal(datascience.defaultFileName, 'main.py');
+  assert.ok(datascience.extensions.includes('py'));
+  assert.ok(datascience.extensions.includes('csv'));
+
+  for (const id of ['mysql-lab', 'postgres-lab', 'oracle-lab', 'dbms-lab', 'dbms']) {
+    const dbRules = getLabExtensionRules('DBMS & SQL Lab', id);
+    assert.equal(dbRules.defaultFileName, 'query.sql');
+    assert.ok(dbRules.extensions.includes('sql'));
+  }
+
   const docker = getLabExtensionRules('Docker & Containerization Lab', 'docker-lab');
   assert.equal(docker.defaultFileName, 'Dockerfile');
   assert.equal(isValidLabFileName('Dockerfile', docker.extensions), true);
@@ -193,6 +204,22 @@ test('resolveRunTarget builds accurate labType, language, and terminal command',
   assert.deepEqual(
     resolveRunTarget({ labId: 'android-emulator-lab', isAndroid: true }),
     { resolvedLabType: 'android-emulator', language: 'shell', commandText: './build.sh' },
+  );
+  assert.deepEqual(
+    resolveRunTarget({ labId: 'data-science-lab', fileName: 'main.py' }),
+    { resolvedLabType: 'datascience', language: 'python', commandText: 'python3 main.py' },
+  );
+  assert.deepEqual(
+    resolveRunTarget({ labId: 'mysql-lab', fileName: 'query.sql' }),
+    { resolvedLabType: 'mysql', language: 'sql', commandText: 'mysql < query.sql' },
+  );
+  assert.deepEqual(
+    resolveRunTarget({ labId: 'postgres-lab', fileName: 'query.sql' }),
+    { resolvedLabType: 'postgres', language: 'sql', commandText: 'postgres < query.sql' },
+  );
+  assert.deepEqual(
+    resolveRunTarget({ labId: 'oracle-lab', fileName: 'query.sql' }),
+    { resolvedLabType: 'oracle', language: 'sql', commandText: 'oracle < query.sql' },
   );
 });
 

@@ -35,6 +35,7 @@ import userWorkspaceService from "../services/UserWorkspaceService.js";
 import { resolveAuthTenantId } from "../lib/studentTenant.js";
 import { END_REASONS, deriveEndReason, isTerminalStatus } from "../lib/sessionEndReason.js";
 import { expireSession } from "../services/LabExpiryWorker.js";
+import { getCatalogEntry } from "../services/labCatalog.js";
 
 // Best effort: a database without the EndReason column must never break a start/stop.
 const recordEndReason = (sessionId, reason) =>
@@ -323,7 +324,7 @@ export const sessionsStartHandler = async ({ body, auth }) => {
       userId: String(effectiveUserId),
       labId,
       labType: canonicalLabType(labId),
-      runtimeType: lab.runtime?.type || lab.RuntimeType || lab.runtimeType || "ide",
+      runtimeType: getCatalogEntry(labId)?.ui?.type || lab.runtime?.type || lab.RuntimeType || lab.runtimeType || "ide",
       durationMinutes: sessionTokens,
       dotnetSubtype,
       starterAssetKey,

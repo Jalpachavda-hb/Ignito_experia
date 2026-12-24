@@ -28,6 +28,7 @@ const LAB_EXTENSION_RULES = {
   nodejs: { name: "Node.js Development Lab", extensions: ["js", "ts", "mjs", "cjs", "json", "sh", "md", "txt"] },
   flutter: { name: "Flutter Development Lab", extensions: ["dart", "yaml", "yml", "json", "md", "txt"] },
   matlab: { name: "MATLAB Programming Lab", extensions: ["m", "csv", "txt", "md"] },
+  datascience: { name: "Data Science-I", extensions: ["py", "csv", "json", "xlsx", "txt", "md", "html", "png"] },
   "probability-statistics": { name: "Probability & Statistics Lab", extensions: ["py", "csv", "json", "xlsx", "txt", "md", "html", "png"] },
   "statistical-computing": { name: "Statistical Computing Lab", extensions: ["py", "csv", "json", "xlsx", "txt", "md", "html", "png"] },
   ai: { name: "Artificial Intelligence Lab", extensions: ["py", "csv", "json", "xlsx", "txt", "md", "html", "png"] },

@@ -231,6 +231,12 @@ const RULES_BY_TYPE: Record<string, LabExtensionRules> = {
     defaultExt: 'py',
     defaultFileName: 'main.py',
   },
+  datascience: {
+    courseName: 'Data Science-I',
+    extensions: PYTHON_DATA_EXTENSIONS,
+    defaultExt: 'py',
+    defaultFileName: 'main.py',
+  },
   r: {
     courseName: 'R Programming Lab',
     extensions: ['r', 'csv', 'json', 'txt', 'md'],
@@ -264,6 +270,7 @@ const RULES_BY_TYPE: Record<string, LabExtensionRules> = {
   mysql: { courseName: 'DBMS & SQL Lab (MySQL)', extensions: ['sql', 'txt', 'md'], defaultExt: 'sql', defaultFileName: 'query.sql' },
   postgres: { courseName: 'DBMS & SQL Lab (PostgreSQL)', extensions: ['sql', 'txt', 'md'], defaultExt: 'sql', defaultFileName: 'query.sql' },
   oracle: { courseName: 'DBMS & SQL Lab (Oracle)', extensions: ['sql', 'txt', 'md'], defaultExt: 'sql', defaultFileName: 'query.sql' },
+  dbms: { courseName: 'DBMS & SQL Lab', extensions: ['sql', 'txt', 'md'], defaultExt: 'sql', defaultFileName: 'query.sql' },
   kubernetes: {
     courseName: 'Kubernetes Lab',
     extensions: ['yaml', 'yml', 'json', 'sh', 'tpl', 'txt', 'md'],

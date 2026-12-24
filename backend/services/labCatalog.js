@@ -92,6 +92,7 @@ export const enrichLabWithCatalog = (lab) => {
   const entry = getCatalogEntry(lab.id);
   const level = entry?.level && levels[entry.level] ? entry.level : levelFromComplexity(lab.complexity);
   const levelInfo = levels[level] || DEFAULT_LEVELS.intermediate;
+  const uiType = entry?.ui?.type;
 
   return {
     ...lab,
@@ -111,6 +112,24 @@ export const enrichLabWithCatalog = (lab) => {
     prerequisites: entry?.prerequisites || [],
     nextLabs: entry?.nextLabs || [],
     ui: entry?.ui || lab.ui || null,
+    ...(uiType
+      ? {
+          runtimeType: uiType,
+          runtime: {
+            ...(lab.runtime || {}),
+            type: uiType,
+            ...(entry.ui.port != null ? { port: entry.ui.port } : {}),
+            ...(entry.ui.path ? { path: entry.ui.path } : {}),
+            containerApi: {
+              ...(lab.runtime?.containerApi || {}),
+              enabled: uiType !== "jupyter",
+              port: entry.ui.port || lab.runtime?.containerApi?.port || 8080,
+            },
+          },
+          containerApiEnabled: uiType !== "jupyter",
+          containerApiPort: entry.ui.port || lab.containerApiPort || 8080,
+        }
+      : {}),
     extraTools: entry?.extraTools || [],
     // ready | new | beta | retired (separate from the labs table's active/inactive `status`).
     catalogStatus: entry?.status || "ready",

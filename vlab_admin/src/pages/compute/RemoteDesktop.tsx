@@ -35,16 +35,46 @@ const resolveToolUrl = (url: string | null | undefined) => resolveApiRelativeUrl
 const normalizeRuntimeType = (value?: string | null) => {
   const rt = (value || '').toLowerCase().trim();
   if (!rt) return '';
-  if (rt === 'ide' || rt === 'web' || rt.includes('custom ide') || rt === 'testing' || rt.includes('testing')) return 'ide';
-  if (rt === 'jupyter' || rt === 'datascience') return 'jupyter';
+  if (rt === 'ide' || rt === 'web' || rt === 'datascience' || rt === 'data-science' || rt.includes('custom ide') || rt === 'testing' || rt.includes('testing')) return 'ide';
+  if (rt === 'jupyter') return 'jupyter';
   if (rt === 'terminal') return 'terminal';
   if (rt === 'emulator' || rt === 'android emulator' || rt.includes('emulator')) return 'emulator';
   return rt;
 };
 
-const getEffectiveRuntimeType = (session: any, labRuntimeType?: string) => {
+const TERMINAL_LAB_IDS = new Set(['kali', 'redhat']);
+const IDE_FORCED_LAB_IDS = new Set([
+  'data-science',
+  'datascience',
+  'mysql',
+  'postgres',
+  'oracle',
+  'dbms',
+  'sql',
+]);
+
+const isTerminalForcedLab = (value?: string | null) => {
+  const norm = (value || '').toLowerCase().trim().replace(/-lab$/, '');
+  return TERMINAL_LAB_IDS.has(norm);
+};
+
+const isIdeForcedLab = (value?: string | null) => {
+  const norm = (value || '').toLowerCase().trim().replace(/-lab$/, '');
+  return (
+    IDE_FORCED_LAB_IDS.has(norm) ||
+    norm.startsWith('mysql') ||
+    norm.startsWith('postgres') ||
+    norm.startsWith('oracle') ||
+    norm.includes('dbms')
+  );
+};
+
+const getEffectiveRuntimeType = (session: any, labRuntimeType?: string, fallbackLabId?: string) => {
+  const targetLabId = session?.labId || fallbackLabId;
+  if (isIdeForcedLab(targetLabId)) return 'ide';
   const fromCatalog = normalizeRuntimeType(labRuntimeType);
-  if (fromCatalog) return fromCatalog;
+  if (fromCatalog && !(isTerminalForcedLab(targetLabId) && fromCatalog === 'ide')) return fromCatalog;
+  if (isTerminalForcedLab(targetLabId)) return 'terminal';
   return normalizeRuntimeType(session?.runtimeType || session?.tools?.main?.type);
 };
 
@@ -223,7 +253,17 @@ export const RemoteDesktop = () => {
         // Fetch lab metadata in parallel with session lookup/start instead of blocking startup on it.
         const labDetailsPromise = fetchLabDetails(labId)
           .then((labDetails) => {
-            const rt = labDetails?.runtime?.type || labDetails?.lab?.runtime?.type || '';
+            const rawRt =
+              labDetails?.ui?.type ||
+              labDetails?.lab?.ui?.type ||
+              labDetails?.runtime?.type ||
+              labDetails?.lab?.runtime?.type ||
+              '';
+            const rt = isIdeForcedLab(labId)
+              ? 'ide'
+              : isTerminalForcedLab(labId) && (!rawRt || normalizeRuntimeType(rawRt) === 'ide')
+                ? 'terminal'
+                : rawRt;
             if (!signal.cancelled) {
               setLabRuntimeType(rt);
               const normalized = normalizeRuntimeType(rt);
@@ -233,7 +273,7 @@ export const RemoteDesktop = () => {
             }
             return rt;
           })
-          .catch(() => '');
+          .catch(() => (isIdeForcedLab(labId) ? 'ide' : isTerminalForcedLab(labId) ? 'terminal' : ''));
 
         // Reconnect, don't restart: URL param, then this tab's remembered session, then the
         // student's active session. Only start a new one when none of those is still alive.
@@ -299,7 +339,7 @@ export const RemoteDesktop = () => {
           });
         }
 
-        const effectiveRt = getEffectiveRuntimeType(readySession, catalogRuntimeType);
+        const effectiveRt = getEffectiveRuntimeType(readySession, catalogRuntimeType, labId);
         if (effectiveRt === 'ide') {
           // Kick off workspace file listing before Editor mounts; fetchFiles deduplicates via filesInFlight.
           void fetchFiles(readySession.sessionId, true).catch(() => {});
@@ -356,7 +396,7 @@ export const RemoteDesktop = () => {
   const sessionEndedDialog = (
     <LabSessionEndedModal
       ended={sessionEnded}
-      codeStaysVisible={getEffectiveRuntimeType(session, labRuntimeType) === 'ide'}
+      codeStaysVisible={getEffectiveRuntimeType(session, labRuntimeType, labId) === 'ide'}
       saveNote={endSaveNote}
       onTopUp={() => navigate({ to: '/student/credit-wallet' })}
       onBackToLabs={() => navigate({ to: '/student/my-labs' })}
@@ -415,7 +455,7 @@ export const RemoteDesktop = () => {
     }
   };
 
-  const effectiveRuntimeType = getEffectiveRuntimeType(session, labRuntimeType);
+  const effectiveRuntimeType = getEffectiveRuntimeType(session, labRuntimeType, labId);
   const labToolUrl = getLabToolUrl(session, effectiveRuntimeType);
   const rt = effectiveRuntimeType;
   const isJupyterSession = rt === 'jupyter';

@@ -9,9 +9,121 @@ import { authorizeLabSession } from './lib/sessionAccess.js';
 import { toWorkspacePath } from './lib/workspacePath.js';
 
 const activePtys = new Map();
+const tabPtys = new Map(); // `${sessionId}:${tabId}` -> persistent PTY entry across brief reconnects
 const readySessionContainers = new Map(); // sessionId -> containerName
 const readyTaskContainers = new Map(); // taskId -> containerName
+const TAB_PTY_GRACE_MS = Number(process.env.TERMINAL_REATTACH_GRACE_MS || 120000);
+const MISSED_OUTPUT_MAX_BYTES = 64 * 1024;
 let pluginInstalledChecked = false;
+
+const VLAB_BASHRC = `[ -f /etc/bash.bashrc ] && . /etc/bash.bashrc
+[ -f ~/.bashrc ] && . ~/.bashrc
+if [ -d /workspace ] && [ -w /workspace ]; then
+  export HISTFILE=/workspace/.bash_history
+else
+  export HISTFILE=\${HOME:-/tmp}/.bash_history
+fi
+touch "$HISTFILE" 2>/dev/null || true
+export HISTSIZE=5000 HISTFILESIZE=10000 HISTCONTROL=ignoredups
+shopt -s histappend 2>/dev/null || true
+shopt -s checkwinsize 2>/dev/null || true
+history -r "$HISTFILE" 2>/dev/null || true
+if [ -n "$PROMPT_COMMAND" ]; then
+  case "$PROMPT_COMMAND" in
+    *"history -a"*) ;;
+    *) PROMPT_COMMAND="history -a; $PROMPT_COMMAND" ;;
+  esac
+else
+  PROMPT_COMMAND="history -a"
+fi
+`;
+
+export const buildPersistentShellCommand = () => {
+  const bashrcB64 = Buffer.from(VLAB_BASHRC, "utf-8").toString("base64");
+  return `sh -c "if [ -x /bin/bash ]; then printf %s ${bashrcB64} | base64 -d > /tmp/.vlab_bashrc && exec bash --rcfile /tmp/.vlab_bashrc -i; else exec sh; fi"`;
+};
+
+const forcePtyResize = (entry) => {
+  if (!entry?.ptyProcess || !entry?.size) return;
+  const { cols, rows } = entry.size;
+  const bounceCols = cols > 20 ? cols - 1 : cols + 1;
+  try {
+    entry.ptyProcess.resize(bounceCols, rows);
+    setTimeout(() => {
+      try {
+        if (entry.ptyProcess) {
+          entry.ptyProcess.resize(entry.size.cols, entry.size.rows);
+        }
+      } catch {}
+    }, 60);
+  } catch (err) {
+    console.warn('Force resize failed:', err.message);
+  }
+};
+
+const bindSocketToTabEntry = (socket, entry, tabKey) => {
+  socket.on('terminal-input', (data) => {
+    try {
+      entry.ptyProcess.write(data);
+    } catch (err) {
+      console.error('[PTY WRITE ERROR]', err.message);
+    }
+  });
+
+  socket.on('terminal-run-file', ({ path: filePath, content, language }) => {
+    try {
+      const located = toWorkspacePath(filePath);
+      const containerFile = located.containerPath;
+      const b64 = Buffer.from(content || "").toString('base64');
+      const syncCmd = `echo "${b64}" | base64 -d > "${containerFile}"`;
+
+      let runCmd = '';
+      if (language === 'python') runCmd = `python3 "${containerFile}"`;
+      else if (language === 'java') runCmd = `javac "${containerFile}" && java Main`;
+      else if (language === 'javascript') runCmd = `node "${containerFile}"`;
+      else runCmd = `echo "Language ${language} not supported for direct run"`;
+
+      entry.ptyProcess.write(`\nclear || cls\n${syncCmd} > /dev/null 2>&1\n${runCmd}\n`);
+    } catch (err) {
+      console.error('[PTY RUN FILE ERROR]', err.message);
+      socket.emit('terminal-output', `\r\n\x1b[31m[Rejected path]\x1b[0m\r\n`);
+    }
+  });
+
+  socket.on('terminal-resize', ({ cols, rows }) => {
+    const safeCols = Math.max(20, Number(cols) || 120);
+    const safeRows = Math.max(5, Number(rows) || 30);
+    entry.size = { cols: safeCols, rows: safeRows };
+    try {
+      entry.ptyProcess.resize(safeCols, safeRows);
+    } catch (err) {
+      console.warn('Resize failed:', err.message);
+    }
+  });
+
+  socket.on('disconnect', () => {
+    console.log('Terminal disconnected:', socket.id);
+    activePtys.delete(socket.id);
+    if (entry.socket !== socket) return;
+    entry.socket = null;
+    entry.killTimer = setTimeout(() => {
+      try {
+        if (!entry.socket && entry.ptyProcess) {
+          console.log('[KILLING PTY AFTER DISCONNECT]', tabKey || socket.id);
+          entry.ptyProcess.kill();
+        }
+        if (tabKey && tabPtys.get(tabKey) === entry) {
+          tabPtys.delete(tabKey);
+        }
+        if (fs.existsSync(entry.userTempDir)) {
+          fs.rmSync(entry.userTempDir, { recursive: true, force: true });
+        }
+      } catch (err) {
+        console.warn('PTY clean up failed:', err.message);
+      }
+    }, TAB_PTY_GRACE_MS);
+  });
+};
 
 const authFromSocket = (socket) => {
   const header = socket.handshake.headers?.authorization || "";
@@ -57,6 +169,14 @@ export const setupTerminal = (io) => {
     console.log("[Terminal] Client connected:", socket.id);
 
     const sessionId = socket.handshake.query.sessionId;
+    const rawTabId = String(socket.handshake.query.tabId || "default").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48) || "default";
+    const tabKey = sessionId ? `${sessionId}:${rawTabId}` : null;
+    const pendingSize = { cols: 120, rows: 30 };
+    const onPreReadyResize = ({ cols, rows } = {}) => {
+      if (Number(cols) > 0) pendingSize.cols = Math.max(20, Number(cols));
+      if (Number(rows) > 0) pendingSize.rows = Math.max(5, Number(rows));
+    };
+    socket.on('terminal-resize', onPreReadyResize);
     if (!sessionId) {
       socket.emit("terminal-output", "\r\n\x1b[31m[ERROR: Session ID required]\x1b[0m\r\n");
       socket.disconnect();
@@ -101,6 +221,30 @@ export const setupTerminal = (io) => {
     });
 
     const taskId = session?.taskArn ? session.taskArn.split('/').pop() : null;
+
+    // Re-attach seamlessly if the browser/Socket.IO reconnected within the grace window
+    // so running commands and terminal state stay alive instead of resetting to a new shell.
+    const existingTabEntry = tabKey ? tabPtys.get(tabKey) : null;
+    if (existingTabEntry && existingTabEntry.ptyProcess) {
+      if (existingTabEntry.killTimer) {
+        clearTimeout(existingTabEntry.killTimer);
+        existingTabEntry.killTimer = null;
+      }
+      existingTabEntry.socket = socket;
+      activePtys.set(socket.id, existingTabEntry.ptyProcess);
+
+      socket.off('terminal-resize', onPreReadyResize);
+      bindSocketToTabEntry(socket, existingTabEntry, tabKey);
+      forcePtyResize(existingTabEntry);
+      if (existingTabEntry.missedOutput) {
+        socket.emit('terminal-output', existingTabEntry.missedOutput);
+        existingTabEntry.missedOutput = "";
+      }
+      socket.emit('terminal-status', { status: 'ready', message: 'Terminal Reconnected' });
+      console.log(`[Terminal] Reattached socket ${socket.id} to existing PTY for ${tabKey}`);
+      return;
+    }
+
     let ptyProcess = null;
     let isContainer = false;
     let hasSentContainerOutput = false;
@@ -118,9 +262,9 @@ export const setupTerminal = (io) => {
     if (session && session.taskArn && cluster) {
       try {
         const containerName = ENV.ecsContainerName || 'lab-runtime';
-        let interactiveShell = ENV.ecsInteractiveShell;
+        let interactiveShell = process.env.ECS_INTERACTIVE_SHELL || buildPersistentShellCommand();
         if (session.labId === 'oracle' || session.labType === 'oracle') {
-          interactiveShell = '/bin/bash';
+          interactiveShell = buildPersistentShellCommand();
         }
 
         console.log(`Connecting terminal socket ${socket.id} to ECS container...`);
@@ -295,9 +439,9 @@ export const setupTerminal = (io) => {
               console.log("====================================================");
 
               ptyProcess = pty.spawn(pluginPath, pluginArgs, {
-                name: "xterm-color",
-                cols: 120,
-                rows: 30,
+                name: "xterm-256color",
+                cols: pendingSize.cols,
+                rows: pendingSize.rows,
                 cwd: process.cwd(),
                 useConpty: process.env.USE_CONPTY !== 'false',
                 env: ptyEnv,
@@ -324,9 +468,9 @@ export const setupTerminal = (io) => {
           console.log("=====================================================");
 
           ptyProcess = pty.spawn(awsExePath, ptyArgs, {
-            name: "xterm-color",
-            cols: 120,
-            rows: 30,
+            name: "xterm-256color",
+            cols: pendingSize.cols,
+            rows: pendingSize.rows,
             cwd: process.cwd(),
             useConpty: process.env.USE_CONPTY !== 'false',
             env: ptyEnv,
@@ -361,10 +505,26 @@ export const setupTerminal = (io) => {
     // =====================================
     // TERMINAL EVENT LISTENERS
     // =====================================
+    const tabEntry = {
+      ptyProcess,
+      socket,
+      userTempDir,
+      size: { ...pendingSize },
+      missedOutput: "",
+      killTimer: null,
+    };
+    socket.off('terminal-resize', onPreReadyResize);
+    if (tabKey) {
+      tabPtys.set(tabKey, tabEntry);
+    }
+
     ptyProcess.onData((data) => {
       if (isContainer) {
         if (!hasSentContainerOutput) {
           data = stripStartupNoise(data);
+          // Re-apply size with a 1-col bounce once SSM stream is active so ConPTY/SSM
+          // always transmits SIGWINCH with actual cols/rows to the container shell.
+          forcePtyResize(tabEntry);
         } else {
           data = stripOscTitleSequences(data)
             .replace(/The Session Manager plugin was installed successfully\.\s*Use the AWS CLI to start a session\.[\r\n]*/g, '')
@@ -373,7 +533,14 @@ export const setupTerminal = (io) => {
         if (!data) return;
         hasSentContainerOutput = true;
       }
-      socket.emit('terminal-output', data);
+      if (tabEntry.socket && tabEntry.socket.connected) {
+        tabEntry.socket.emit('terminal-output', data);
+      } else {
+        tabEntry.missedOutput += data;
+        if (tabEntry.missedOutput.length > MISSED_OUTPUT_MAX_BYTES) {
+          tabEntry.missedOutput = tabEntry.missedOutput.slice(-MISSED_OUTPUT_MAX_BYTES);
+        }
+      }
     });
 
     ptyProcess.onExit(({ exitCode }) => {
@@ -382,78 +549,30 @@ export const setupTerminal = (io) => {
         if (sessionId) readySessionContainers.delete(sessionId);
         if (taskId) readyTaskContainers.delete(taskId);
       }
-      socket.emit('terminal-output', `\r\n[Terminal exited with code ${exitCode}]\r\n`);
+      if (tabEntry.killTimer) {
+        clearTimeout(tabEntry.killTimer);
+        tabEntry.killTimer = null;
+      }
+      if (tabKey && tabPtys.get(tabKey) === tabEntry) {
+        tabPtys.delete(tabKey);
+      }
+      if (tabEntry.socket && tabEntry.socket.connected) {
+        tabEntry.socket.emit('terminal-output', `\r\n[Terminal exited with code ${exitCode}]\r\n`);
+      }
       activePtys.delete(socket.id);
     });
 
     ptyProcess.on('error', (err) => {
       console.error('[PTY ERROR]', err);
-      socket.emit('terminal-output', `\r\n\x1b[31m${err.message}\x1b[0m\r\n`);
+      if (tabEntry.socket && tabEntry.socket.connected) {
+        tabEntry.socket.emit('terminal-output', `\r\n\x1b[31m${err.message}\x1b[0m\r\n`);
+      }
     });
 
     // =====================================
     // SOCKET LISTENERS
     // =====================================
-    socket.on('terminal-input', (data) => {
-      if (ptyProcess) {
-        try {
-          ptyProcess.write(data);
-        } catch (err) {
-          console.error('[PTY WRITE ERROR]', err.message);
-        }
-      }
-    });
-
-    socket.on('terminal-run-file', ({ path: filePath, content, language }) => {
-      if (ptyProcess) {
-        try {
-          const located = toWorkspacePath(filePath);
-          const containerFile = located.containerPath;
-          const b64 = Buffer.from(content || "").toString('base64');
-          const syncCmd = `echo "${b64}" | base64 -d > "${containerFile}"`;
-
-          let runCmd = '';
-          if (language === 'python') runCmd = `python3 "${containerFile}"`;
-          else if (language === 'java') runCmd = `javac "${containerFile}" && java Main`;
-          else if (language === 'javascript') runCmd = `node "${containerFile}"`;
-          else runCmd = `echo "Language ${language} not supported for direct run"`;
-
-          ptyProcess.write(`\nclear || cls\n${syncCmd} > /dev/null 2>&1\n${runCmd}\n`);
-        } catch (err) {
-          console.error('[PTY RUN FILE ERROR]', err.message);
-          socket.emit('terminal-output', `\r\n\x1b[31m[Rejected path]\x1b[0m\r\n`);
-        }
-      }
-    });
-
-    socket.on('terminal-resize', ({ cols, rows }) => {
-      if (ptyProcess) {
-        try {
-          ptyProcess.resize(cols, rows);
-        } catch (err) {
-          console.warn('Resize failed:', err.message);
-        }
-      }
-    });
-
-    socket.on('disconnect', () => {
-      console.log('Terminal disconnected:', socket.id);
-      setTimeout(() => {
-        try {
-          if (ptyProcess && !socket.connected) {
-            console.log('[KILLING PTY AFTER DISCONNECT]', socket.id);
-            ptyProcess.kill();
-            activePtys.delete(socket.id);
-          }
-          // Clean up the temp directory after session close
-          if (fs.existsSync(userTempDir)) {
-            fs.rmSync(userTempDir, { recursive: true, force: true });
-          }
-        } catch (err) {
-          console.warn('PTY clean up failed:', err.message);
-        }
-      }, 5000);
-    });
+    bindSocketToTabEntry(socket, tabEntry, tabKey);
 
     // Signal ready for frontend tab
     if (isContainer) {

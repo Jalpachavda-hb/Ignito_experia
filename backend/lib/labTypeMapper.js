@@ -135,7 +135,7 @@ export const getAllowedExtensions = (labId) => {
   if (type === "matlab") {
     return ["m", "csv", "txt", "md"];
   }
-  if (["probability-statistics", "statistical-computing", "ai", "ml", "deep-learning", "data-analytics", "data-visualization"].includes(type)) {
+  if (["datascience", "probability-statistics", "statistical-computing", "ai", "ml", "deep-learning", "data-analytics", "data-visualization"].includes(type)) {
     return PYTHON_DATA_EXTENSIONS;
   }
   if (type === "r") {

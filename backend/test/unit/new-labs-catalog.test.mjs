@@ -106,21 +106,90 @@ test("enrichLabWithCatalog and filterAndSortLabs include new catalog labs and hi
   assert.equal(filtered[1].category, "AI & Machine Learning");
 });
 
-test("labTools getSessionApiBaseUrl allows runtime type 'web'", async () => {
+test("kali-lab and redhat-lab catalog enrichment enforces terminal ui and runtimeType", () => {
+  for (const id of ["kali-lab", "redhat-lab"]) {
+    const enriched = enrichLabWithCatalog({
+      id,
+      title: id,
+      complexity: "beginner",
+      runtimeType: "ide",
+      runtime: { type: "ide", port: 8080, path: "/" },
+    });
+    assert.equal(enriched.ui?.type, "terminal");
+    assert.equal(enriched.runtimeType, "terminal");
+    assert.equal(enriched.runtime?.type, "terminal");
+  }
+});
+
+test("data-science-lab catalog enrichment enforces ide ui, port 8080, and python data extensions", () => {
+  const enriched = enrichLabWithCatalog({
+    id: "data-science-lab",
+    title: "Data Science-I",
+    complexity: "intermediate",
+    runtimeType: "jupyter",
+    containerApiEnabled: false,
+    containerApiPort: 8888,
+    runtime: { type: "jupyter", port: 8888, path: "/notebooks/lab.ipynb", containerApi: { enabled: false, port: 8888 } },
+  });
+  assert.equal(enriched.ui?.type, "ide");
+  assert.equal(enriched.runtimeType, "ide");
+  assert.equal(enriched.runtime?.type, "ide");
+  assert.equal(enriched.runtime?.port, 8080);
+  assert.equal(enriched.runtime?.containerApi?.enabled, true);
+  assert.equal(enriched.runtime?.containerApi?.port, 8080);
+  const exts = getAllowedExtensions("data-science-lab");
+  assert.ok(exts.includes("py") && exts.includes("csv"));
+});
+
+test("database labs catalog enrichment enforces ide ui, port 8080, and sql extensions", () => {
+  for (const id of ["mysql-lab", "postgres-lab", "oracle-lab", "dbms-lab"]) {
+    const enriched = enrichLabWithCatalog({
+      id,
+      title: id,
+      complexity: "intermediate",
+      runtimeType: "terminal",
+      containerApiEnabled: false,
+      containerApiPort: 8080,
+      runtime: { type: "terminal", port: 8080, path: "/", containerApi: { enabled: false, port: 8080 } },
+    });
+    assert.equal(enriched.ui?.type, "ide");
+    assert.equal(enriched.runtimeType, "ide");
+    assert.equal(enriched.runtime?.type, "ide");
+    assert.equal(enriched.runtime?.port, 8080);
+    assert.equal(enriched.runtime?.containerApi?.enabled, true);
+    const exts = getAllowedExtensions(id);
+    assert.ok(exts.includes("sql"));
+  }
+});
+
+test("labTools getSessionApiBaseUrl allows runtime type 'web' and getLabRuntime enforces catalog ide for database labs", async () => {
+  let stubbedLab = {
+    id: "react-lab",
+    runtime: { type: "web", port: 8080, containerApi: { enabled: false, port: 8080 } },
+  };
   mock.module("../../config/labs.js", {
     exports: {
       LAB_PORTS: {},
-      getLabById: async () => ({
-        id: "react-lab",
-        runtime: { type: "web", port: 8080, containerApi: { enabled: false, port: 8080 } },
-      }),
+      getLabById: async () => stubbedLab,
     },
   });
-  const { getSessionApiBaseUrl } = await import("../../lib/labTools.js");
+  const { getSessionApiBaseUrl, getLabRuntime } = await import("../../lib/labTools.js");
   const url = await getSessionApiBaseUrl({
     labId: "react-lab",
     status: "running",
     publicIp: "127.0.0.1",
   });
   assert.equal(url, "http://127.0.0.1:8080");
+
+  for (const id of ["mysql-lab", "postgres-lab", "oracle-lab"]) {
+    stubbedLab = {
+      id,
+      runtimeType: "terminal",
+      runtime: { type: "terminal", port: 8080, containerApi: { enabled: false, port: 8080 } },
+    };
+    const rt = await getLabRuntime(id);
+    assert.equal(rt.type, "ide");
+    assert.equal(rt.port, 8080);
+    assert.equal(rt.containerApi.enabled, true);
+  }
 });

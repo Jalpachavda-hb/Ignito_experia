@@ -139,7 +139,7 @@
       "prerequisites": ["python-lab"],
       "nextLabs": ["big-data-lab"],
       "durationMinutes": 120,
-      "ui": { "type": "jupyter", "port": 8888, "path": "/notebooks/lab.ipynb" },
+      "ui": { "type": "ide", "port": 8080, "path": "/" },
       "infra": { "taskDefinitionFamily": "vlab-dev-datascience-task", "securityGroup": "default", "healthPort": 8888, "warmPool": "no" },
       "sessionEnv": ["SESSION_ID", "SESSION_TOKEN", "LAB_TYPE", "JUPYTER_TOKEN"],
       "status": "ready"
@@ -284,7 +284,7 @@
       "prerequisites": ["linux-lab"],
       "nextLabs": [],
       "durationMinutes": 90,
-      "ui": { "type": "ide", "port": 8080, "path": "/" },
+      "ui": { "type": "terminal", "port": 8080, "path": "/" },
       "infra": { "taskDefinitionFamily": "vlab-dev-redhat-task", "securityGroup": "default", "healthPort": 8080, "warmPool": "no" },
       "sessionEnv": ["SESSION_ID", "SESSION_TOKEN", "LAB_TYPE"],
       "status": "new"
@@ -302,7 +302,7 @@
       "prerequisites": ["linux-lab"],
       "nextLabs": [],
       "durationMinutes": 90,
-      "ui": { "type": "ide", "port": 8080, "path": "/" },
+      "ui": { "type": "terminal", "port": 8080, "path": "/" },
       "infra": { "taskDefinitionFamily": "vlab-dev-kali-task", "securityGroup": "kali", "healthPort": 8080, "warmPool": "no" },
       "sessionEnv": ["SESSION_ID", "SESSION_TOKEN", "LAB_TYPE"],
       "status": "new"

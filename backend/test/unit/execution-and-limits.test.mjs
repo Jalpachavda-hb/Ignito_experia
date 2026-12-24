@@ -210,6 +210,44 @@ test("GET /runs/:id is owner-only even after the session record is gone", async 
   await assert.rejects(() => runsGetHandler({ auth: { userId: "2" }, pathParameters: { runId: res.body.runId } }), (e) => e.statusCode === 403);
 });
 
+test("getRunTimeouts grants 20 min default budget for CNN/deep-learning labs when env is unset", async () => {
+  const { getRunTimeouts } = await import("../../services/ExecutionService.js");
+  const prevRunTimeout = process.env.RUN_TIMEOUT_MS;
+  const prevExecTimeout = process.env.EXECUTE_COMMAND_TIMEOUT;
+  delete process.env.RUN_TIMEOUT_MS;
+  delete process.env.EXECUTE_COMMAND_TIMEOUT;
+  try {
+    const dl = getRunTimeouts("deep-learning");
+    assert.equal(dl.containerMs, 1200000);
+    assert.equal(dl.backendMs, 1200200);
+    const py = getRunTimeouts("python");
+    assert.ok(py.containerMs < dl.containerMs);
+  } finally {
+    if (prevRunTimeout !== undefined) process.env.RUN_TIMEOUT_MS = prevRunTimeout;
+    if (prevExecTimeout !== undefined) process.env.EXECUTE_COMMAND_TIMEOUT = prevExecTimeout;
+  }
+});
+
+test("Python plot hook runs via .vlab_tmp/run_py.py so user .py file on container disk stays clean", async () => {
+  reset();
+  ready("r7");
+  let execBody = null;
+  fake.executeHandler = (_q, res, body) => {
+    execBody = body;
+    container.set(body.path, body.content);
+    reply(res, { success: true, output: "ok\n", exitCode: 0 });
+  };
+  const studentCode = "import torch\nprint('ok')\n";
+  const res = await runsCreateHandler({
+    auth,
+    body: { sessionId: "r7", path: "/workspace/cnn_mnist.py", content: studentCode, language: "python", labType: "deep-learning" },
+  });
+  assert.equal(res.statusCode, 200);
+  assert.equal(execBody.path, "/workspace/.vlab_tmp/run_py.py");
+  assert.ok(execBody.content.includes("_vlab_emit_html"));
+  assert.equal(container.get("/workspace/cnn_mnist.py"), studentCode);
+});
+
 // =============================== DynamoDB item size ===============================
 
 test("budget: cached bodies the container has are dropped, pending (store-only) bodies never", () => {

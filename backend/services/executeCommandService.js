@@ -3,6 +3,8 @@ import { updateSession } from "./sessionRepository.js";
 import { executeAwsCommand } from "./awsExecuteCommand.js";
 import { ENV } from "../config/env.js";
 import { getPythonPlotHookB64 } from "../lib/pythonPlotHook.js";
+import { getOctaveSetupScriptB64, wrapOctaveCode } from "../lib/octavePlotHook.js";
+import { buildOracleSqlRunnerScript, isOracleSqlPayload } from "../lib/oracleSqlRunner.js";
 import path from "path";
 
 // Fire-and-forget: the UI status flag must never add DB round-trip latency to a Run.
@@ -184,16 +186,29 @@ export const runCommandInContainer = async (session, commandValue, options = {})
 /**
  * SSM bridge payload executor mapping path/content/language directly to Fargate execute-command shell writes.
  */
-export const executeViaSsm = async (session, { path: filePath, content, language, labType, action, stdin, dotnetSubtype }) => {
-  const b64 = Buffer.from(content || "").toString("base64");
+export const executeViaSsm = async (session, { path: filePath, content, language, labType, action, stdin, dotnetSubtype, timeoutMs }) => {
+  const isMatlab = language === "matlab" || (filePath && filePath.toLowerCase().endsWith(".m"));
+  const isOracleSql = isOracleSqlPayload({ labType: labType || session?.labType, labId: session?.labId, language, path: filePath });
+  const isShell = language === "shell" || language === "bash" || /\.(?:sh|bash|zsh|bats)$/i.test(filePath || "");
+  let preparedContent = isOracleSql
+    ? buildOracleSqlRunnerScript(content || "")
+    : isMatlab && content
+      ? wrapOctaveCode(content)
+      : (content || "");
+  if (isShell && typeof preparedContent === "string") {
+    preparedContent = preparedContent.replace(/\r\n/g, "\n");
+  }
+  const b64 = Buffer.from(preparedContent).toString("base64");
   
-  let containerPath = filePath.replace(/\\/g, "/");
-  if (containerPath.startsWith("/workspace/")) {
-    containerPath = "/tmp/workspace/workspace/" + containerPath.substring(11);
-  } else if (containerPath.startsWith("workspace/")) {
-    containerPath = "/tmp/workspace/workspace/" + containerPath.substring(10);
-  } else if (!containerPath.startsWith("/tmp/")) {
-    containerPath = "/tmp/workspace/workspace/" + containerPath.replace(/^\/+/, "");
+  let containerPath = isOracleSql ? "/tmp/vlab_oracle_runner.sh" : filePath.replace(/\\/g, "/");
+  if (!isOracleSql) {
+    if (containerPath.startsWith("/workspace/")) {
+      containerPath = "/tmp/workspace/workspace/" + containerPath.substring(11);
+    } else if (containerPath.startsWith("workspace/")) {
+      containerPath = "/tmp/workspace/workspace/" + containerPath.substring(10);
+    } else if (!containerPath.startsWith("/tmp/")) {
+      containerPath = "/tmp/workspace/workspace/" + containerPath.replace(/^\/+/, "");
+    }
   }
 
   // Resolve parent directory path in Node.js using unix forward slashes for the container
@@ -266,7 +281,7 @@ export const executeViaSsm = async (session, { path: filePath, content, language
     runCmd = `Rscript ${containerPath}`;
     interpreter = "Rscript";
   } else if (language === "matlab" || filePath.endsWith(".m")) {
-    runCmd = `octave-cli --no-gui --quiet ${containerPath}`;
+    runCmd = `FONTCONFIG_FILE=/tmp/vlab_fonts.conf FONTCONFIG_PATH=/tmp octave-cli --no-gui --quiet ${containerPath}`;
     interpreter = "sh";
   } else if (language === "dart" || filePath.endsWith(".dart")) {
     runCmd = `dart run ${containerPath}`;
@@ -289,6 +304,9 @@ export const executeViaSsm = async (session, { path: filePath, content, language
   } else if (currentLabType === "docker" && (filePath.endsWith(".yml") || filePath.endsWith(".yaml"))) {
     runCmd = `if docker compose version >/dev/null 2>&1; then docker compose -f ${containerPath} config; elif command -v docker-compose >/dev/null 2>&1; then docker-compose -f ${containerPath} config; fi`;
     interpreter = "sh";
+  } else if (isOracleSql) {
+    runCmd = `sh ${containerPath}`;
+    interpreter = "sh";
   } else {
     runCmd = `sh ${containerPath}`;
   }
@@ -298,6 +316,7 @@ export const executeViaSsm = async (session, { path: filePath, content, language
   if (isPython) {
     pythonHookB64 = getPythonPlotHookB64();
   }
+  const octaveSetupB64 = isMatlab ? getOctaveSetupScriptB64() : "";
 
   const hasStdin = typeof stdin === "string" && stdin.length > 0;
   const stdinB64 = hasStdin ? Buffer.from(stdin).toString("base64") : "";
@@ -362,6 +381,11 @@ ${isPython ? `
 mkdir -p /tmp/vlab_hooks
 echo "${pythonHookB64}" | base64 -d > /tmp/vlab_hooks/sitecustomize.py
 export PYTHONPATH="/tmp/vlab_hooks:\${PYTHONPATH}"
+` : ""}
+${isMatlab ? `
+printf '%s' "${octaveSetupB64}" | base64 -d > /tmp/_vlab_setup.sh && sh /tmp/_vlab_setup.sh
+export FONTCONFIG_FILE="/tmp/vlab_fonts.conf"
+export FONTCONFIG_PATH="/tmp"
 ` : ""}
 
 ${content ? `
@@ -463,7 +487,7 @@ echo "###EXIT_CODE:$?"
   const ssmCmd = `/bin/sh -c "echo '${runnerB64}' | base64 -d > /tmp/run_ssm.sh && chmod +x /tmp/run_ssm.sh && /bin/sh /tmp/run_ssm.sh"`;
   
   console.log(`[executeViaSsm] Running SSM command for session ${session.sessionId}...`);
-  const rawOutput = await runCommandInContainer(session, ssmCmd);
+  const rawOutput = await runCommandInContainer(session, ssmCmd, timeoutMs ? { timeoutMs } : {});
   
   // Parse exit status code
   const exitCodeMatch = (rawOutput || "").match(/###EXIT_CODE:(\d+)/);

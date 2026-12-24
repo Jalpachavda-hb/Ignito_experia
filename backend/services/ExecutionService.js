@@ -2,6 +2,9 @@ import http from "node:http";
 import { getContainerPort, getContainerHost } from "../lib/labTools.js";
 import { ENV } from "../config/env.js";
 import { PYTHON_PLOT_HOOK_CODE } from "../lib/pythonPlotHook.js";
+import { wrapOctaveCode } from "../lib/octavePlotHook.js";
+import { buildOracleSqlRunnerScript, isOracleSqlPayload } from "../lib/oracleSqlRunner.js";
+import { toWorkspacePath } from "../lib/workspacePath.js";
 import { cleanDotnetOutput } from "./executeCommandService.js";
 
 // POST JSON over plain http. Node's global fetch (undici) cuts responses after 300 s
@@ -32,9 +35,24 @@ const postJsonNoIdleLimit = (url, headers, payload, signal) =>
     req.end(body);
   });
 
+// Heavy ML/DL/CNN workloads run on CPU-only Fargate tasks and can take longer than 6 minutes.
+const LONG_COMPUTE_LAB_TYPES = new Set([
+  "deep-learning",
+  "ml",
+  "ai",
+  "datascience",
+  "data-science",
+  "data-analytics",
+]);
+
 // Container execution limit (what the student gets) and how long the backend waits for it.
-export const getRunTimeouts = () => {
-  const containerMs = ENV.runTimeoutMs || ENV.executeCommandTimeout || 360000;
+export const getRunTimeouts = (labType = null) => {
+  const explicit = process.env.RUN_TIMEOUT_MS || process.env.EXECUTE_COMMAND_TIMEOUT;
+  const lt = String(labType || "").toLowerCase().trim();
+  const defaultMs = LONG_COMPUTE_LAB_TYPES.has(lt)
+    ? 1200000
+    : (ENV.runTimeoutMs || ENV.executeCommandTimeout || 360000);
+  const containerMs = explicit ? Number(explicit) : defaultMs;
   return { containerMs, backendMs: containerMs + (ENV.runHttpGraceMs ?? 30000) };
 };
 
@@ -130,7 +148,7 @@ export const executeCode = async (session, payload, options = {}) => {
   }
 
   // 4. Send request to the container via the private network
-  const { containerMs, backendMs } = getRunTimeouts();
+  const { containerMs, backendMs } = getRunTimeouts(payload?.labType || session?.labType);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), backendMs);
 
@@ -145,18 +163,66 @@ export const executeCode = async (session, payload, options = {}) => {
     console.log(`[ExecutionService] Sending POST request to resolved endpoint: ${baseUrl}${endpoint} (RunId: ${runId})`);
 
     let execContent = payload.content || payload.code || "";
+    let execPath = payload.path;
+    let execLanguage = payload.language;
+    let execLabType = payload.labType;
     const isPython = payload.language === "python" || (payload.path && payload.path.endsWith(".py"));
-    if (isPython && !execContent.includes("_vlab_emit_html")) {
-      const pythonHookInline = `exec(compile(${JSON.stringify(PYTHON_PLOT_HOOK_CODE)}, '<vlab_init>', 'exec'))\n`;
-      execContent = pythonHookInline + execContent;
+    const isInternalPy =
+      String(payload.path || "").includes(".vlab_tmp") ||
+      payload.path === "/workspace/.hadoop_wrapper.py";
+    if (isPython && !isInternalPy && !execContent.includes("_vlab_emit_html")) {
+      // Run via a hidden temp runner path so lab_server.py never overwrites the student's .py file with the plot hook.
+      let targetContainerPath = "/tmp/workspace/workspace/main.py";
+      let targetWorkspaceFallback = "/workspace/main.py";
+      try {
+        const located = toWorkspacePath(payload.path || "/workspace/main.py");
+        targetContainerPath = located.containerPath;
+        targetWorkspaceFallback = `/workspace/${located.relative}`;
+      } catch (_) {}
+      execContent = [
+        `exec(compile(${JSON.stringify(PYTHON_PLOT_HOOK_CODE)}, '<vlab_init>', 'exec'))`,
+        `import os, sys`,
+        `_vlab_target = ${JSON.stringify(targetContainerPath)}`,
+        `if not os.path.isfile(_vlab_target) and os.path.isfile(${JSON.stringify(targetWorkspaceFallback)}):`,
+        `    _vlab_target = ${JSON.stringify(targetWorkspaceFallback)}`,
+        `_vlab_dir = os.path.dirname(_vlab_target)`,
+        `if _vlab_dir and os.path.isdir(_vlab_dir):`,
+        `    os.chdir(_vlab_dir)`,
+        `    if _vlab_dir not in sys.path:`,
+        `        sys.path.insert(0, _vlab_dir)`,
+        `_vlab_ns = {"__name__": "__main__", "__file__": _vlab_target}`,
+        `exec(compile(${JSON.stringify(execContent)}, _vlab_target, "exec"), _vlab_ns)`,
+        "",
+      ].join("\n");
+      execPath = "/workspace/.vlab_tmp/run_py.py";
+    }
+    const isMatlab =
+      payload.language === "matlab" ||
+      payload.labType === "matlab" ||
+      (payload.path && payload.path.toLowerCase().endsWith(".m"));
+    if (isMatlab) {
+      execContent = wrapOctaveCode(execContent);
+    }
+    const isShell =
+      payload.language === "shell" ||
+      payload.language === "bash" ||
+      /\.(?:sh|bash|zsh|bats)$/i.test(payload.path || "");
+    if (isShell && typeof execContent === "string") {
+      execContent = execContent.replace(/\r\n/g, "\n");
+    }
+    if (isOracleSqlPayload({ labType: payload.labType || session?.labType, labId: session?.labId, language: payload.language, path: payload.path })) {
+      execContent = buildOracleSqlRunnerScript(execContent);
+      execPath = "/workspace/.vlab_tmp/run_oracle.sh";
+      execLanguage = "shell";
+      execLabType = "linux";
     }
 
     const response = await postJsonNoIdleLimit(`${baseUrl}${endpoint}`, headers, {
-      path: payload.path,
+      path: execPath,
       content: execContent,
-      language: payload.language,
+      language: execLanguage,
       stdin: payload.stdin || "",
-      labType: payload.labType,
+      labType: execLabType,
       sessionId: session.sessionId,
       timeout: containerMs,
       timeoutMs: containerMs,

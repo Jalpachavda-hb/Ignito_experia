@@ -82,6 +82,9 @@ getRedis().then((redis) => {
 });
 
 const io = new Server(httpServer, {
+  pingTimeout: 60000,
+  pingInterval: 25000,
+  maxHttpBufferSize: 5e6,
   cors: {
     origin: ENV.corsOrigin,
     methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],

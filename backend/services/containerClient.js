@@ -217,6 +217,9 @@ export const getStarterAssetKey = (session) => {
     return dotnetStarterKey(isMvc ? "mvc" : "console");
   }
   if (isDataScience) {
+    if (String(session?.runtimeType || "").toLowerCase() === "ide") {
+      return null;
+    }
     return "lab-assets/datascience/notebook/latest.tar.gz";
   }
   return null;
@@ -390,7 +393,7 @@ const buildNativeListPayload = (session) => {
   if (lt === "c" || lt === "c-lab") {
     return { path: "/workspace/.vlab_tmp/list_files.c", content: C_CPP_LIST_SOURCE, language: "c", labType: "c" };
   }
-  if (["python", "ai", "ml", "deep-learning", "data-analytics", "data-visualization", "statistical-computing", "probability-statistics"].some((k) => lt.includes(k))) {
+  if (["python", "datascience", "data-science", "ai", "ml", "deep-learning", "data-analytics", "data-visualization", "statistical-computing", "probability-statistics"].some((k) => lt.includes(k))) {
     const py = `import os, json
 workspace = "/tmp/workspace/workspace"
 if not os.path.exists(workspace) and os.path.exists("/workspace"):
@@ -487,7 +490,7 @@ int main(void) {
       labType: isC ? "c" : "cpp",
     };
   }
-  if (["python", "ai", "ml", "deep-learning", "data-analytics", "data-visualization", "statistical-computing", "probability-statistics"].some((k) => lt.includes(k))) {
+  if (["python", "datascience", "data-science", "ai", "ml", "deep-learning", "data-analytics", "data-visualization", "statistical-computing", "probability-statistics"].some((k) => lt.includes(k))) {
     const py = `import os, base64
 p1, p2 = ${JSON.stringify(primary)}, ${JSON.stringify(fallback)}
 target = p1 if os.path.isfile(p1) else (p2 if os.path.isfile(p2) else None)
@@ -564,7 +567,7 @@ int main(void) {
       labType: isC ? "c" : "cpp",
     };
   }
-  if (["python", "ai", "ml", "deep-learning", "data-analytics", "data-visualization", "statistical-computing", "probability-statistics"].some((k) => lt.includes(k))) {
+  if (["python", "datascience", "data-science", "ai", "ml", "deep-learning", "data-analytics", "data-visualization", "statistical-computing", "probability-statistics"].some((k) => lt.includes(k))) {
     const py = `import os, base64
 p = ${JSON.stringify(target)}
 os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -598,20 +601,21 @@ echo "SUCCESS\\n";
 const buildNativeDeletePayload = (session, located) => {
   const lt = String(session?.labType || session?.labId || "").toLowerCase();
   const target = located.containerPath;
+  const fallbackTarget = `/workspace/${located.relative}`;
   if (lt === "cpp" || lt.includes("cpp") || lt === "dsa" || lt === "oop" || lt === "c" || lt === "c-lab") {
     const isC = lt === "c" || lt === "c-lab";
     const esc = (s) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
     return {
       path: isC ? "/workspace/.vlab_tmp/delete_file.c" : "/workspace/.vlab_tmp/delete_file.cpp",
-      content: `#include <stdio.h>\nint main(void) { remove("${esc(target)}"); printf("SUCCESS\\n"); return 0; }\n`,
+      content: `#include <stdio.h>\nint main(void) { remove("${esc(target)}"); remove("${esc(fallbackTarget)}"); printf("SUCCESS\\n"); return 0; }\n`,
       language: isC ? "c" : "cpp",
       labType: isC ? "c" : "cpp",
     };
   }
-  if (["python", "ai", "ml", "deep-learning", "data-analytics", "data-visualization", "statistical-computing", "probability-statistics"].some((k) => lt.includes(k))) {
+  if (["python", "datascience", "data-science", "ai", "ml", "deep-learning", "data-analytics", "data-visualization", "statistical-computing", "probability-statistics"].some((k) => lt.includes(k))) {
     return {
       path: "/workspace/.vlab_tmp/delete_file.py",
-      content: `import os\ntry:\n os.remove(${JSON.stringify(target)})\nexcept FileNotFoundError:\n pass\nprint("SUCCESS")\n`,
+      content: `import os, shutil\nfor p in (${JSON.stringify(target)}, ${JSON.stringify(fallbackTarget)}):\n try:\n  if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)\n  else: os.remove(p)\n except FileNotFoundError:\n  pass\nprint("SUCCESS")\n`,
       language: "python",
       labType: "python",
     };
@@ -619,7 +623,7 @@ const buildNativeDeletePayload = (session, located) => {
   if (lt === "nodejs" || lt === "react" || lt.includes("node")) {
     return {
       path: "/workspace/.vlab_tmp/delete_file.js",
-      content: `const fs = require('fs'); try { fs.unlinkSync(${JSON.stringify(target)}); } catch (_) {} console.log('SUCCESS');\n`,
+      content: `const fs = require('fs'); for (const p of [${JSON.stringify(target)}, ${JSON.stringify(fallbackTarget)}]) { try { fs.rmSync(p, { recursive: true, force: true }); } catch (_) {} } console.log('SUCCESS');\n`,
       language: "javascript",
       labType: "nodejs",
     };
@@ -672,6 +676,8 @@ esac
 const buildSaveShellScript = (located, content) => {
   const containerPath = located.containerPath;
   const containerDir = path.posix.dirname(containerPath);
+  const fallbackPath = `/workspace/${located.relative}`;
+  const fallbackDir = path.posix.dirname(fallbackPath);
   const b64 = Buffer.from(content !== undefined && content !== null ? String(content) : "").toString("base64");
   return `#!/bin/sh
 mkdir -p "${containerDir}"
@@ -682,6 +688,37 @@ ${b64}
 VLAB_B64_EOF
 DEST="${containerPath}"
 ${shellInsideWorkspace("DEST")}
+if [ -d /workspace ] && [ -w /workspace ] && [ "${fallbackPath}" != "${containerPath}" ]; then
+  mkdir -p "${fallbackDir}" 2>/dev/null || true
+  XBIT=0; [ -x "${fallbackPath}" ] && XBIT=1
+  cp -f "${containerPath}" "${fallbackPath}" 2>/dev/null || true
+  [ "$XBIT" = "1" ] && chmod +x "${fallbackPath}" 2>/dev/null || true
+fi
+echo "SUCCESS"
+`;
+};
+
+const shouldMirrorTerminalWorkspace = (session, located, usedPrimarySave = false) => {
+  if (!located?.relative || located.relative.startsWith(".vlab_tmp")) return false;
+  if (usedPrimarySave) return true;
+  const lt = String(session?.labType || session?.labId || "").toLowerCase();
+  return ["shell-scripting", "linux", "ansible", "cicd", "docker", "terraform", "kubernetes", "jenkins"].some((k) => lt.includes(k));
+};
+
+const buildMirrorToWorkspaceScript = (located) => {
+  const containerPath = located.containerPath;
+  const fallbackPath = `/workspace/${located.relative}`;
+  const fallbackDir = path.posix.dirname(fallbackPath);
+  return `#!/bin/sh
+if [ -f "${containerPath}" ] && [ -d /workspace ] && [ -w /workspace ] && [ "${fallbackPath}" != "${containerPath}" ]; then
+  mkdir -p "${fallbackDir}" 2>/dev/null || true
+  XBIT=0; [ -x "${fallbackPath}" ] && XBIT=1
+  cp -f "${containerPath}" "${fallbackPath}" 2>/dev/null || true
+  [ "$XBIT" = "1" ] && chmod +x "${fallbackPath}" 2>/dev/null || true
+elif [ -f "${fallbackPath}" ] && [ ! -f "${containerPath}" ]; then
+  mkdir -p "${path.posix.dirname(containerPath)}" 2>/dev/null || true
+  cp -f "${fallbackPath}" "${containerPath}" 2>/dev/null || true
+fi
 echo "SUCCESS"
 `;
 };
@@ -707,10 +744,14 @@ const saveSsmFallback = async (session, filePath, content) => {
 
 const buildDeleteShellScript = (located) => {
   const containerPath = located.containerPath;
+  const fallbackPath = `/workspace/${located.relative}`;
   return `#!/bin/sh
-DEST="${containerPath}"
+for DEST in "${containerPath}" "${fallbackPath}"; do
+  if [ -e "$DEST" ] || [ -L "$DEST" ]; then
 ${shellInsideWorkspace("DEST")}
-rm -f "$DEST"
+    rm -rf "$DEST"
+  fi
+done
 echo "SUCCESS"`;
 };
 
@@ -791,12 +832,16 @@ const readSsmFallback = async (session, filePath) => {
 export const saveToContainer = async (session, { path: filePath, content }) => {
   const located = toWorkspacePath(filePath);
   filePath = located.workspacePath;
+  const normalizedContent =
+    content !== undefined && content !== null
+      ? (/\.(?:sh|bash|zsh|bats)$/i.test(filePath) ? String(content).replace(/\r\n/g, "\n") : String(content))
+      : "";
   const baseUrl = await getPrivateBaseUrl(session);
   let httpResponded = false;
   if (baseUrl && shouldAttemptHttp(baseUrl)) {
     const payloadStr = JSON.stringify({
       path: filePath,
-      content: content !== undefined && content !== null ? String(content) : "",
+      content: normalizedContent,
     });
     const fastTimeout = getFastContainerHttpTimeoutMs();
     try {
@@ -806,8 +851,10 @@ export const saveToContainer = async (session, { path: filePath, content }) => {
         fastTimeout,
       );
       httpResponded = true;
+      let usedPrimarySave = response.ok;
 
       if (response.status === 404 || response.status === 405) {
+        usedPrimarySave = false;
         response = await fetchWithTimeout(
           `${baseUrl}/api/save`,
           { method: "POST", headers: buildHeaders(session), body: payloadStr },
@@ -818,14 +865,14 @@ export const saveToContainer = async (session, { path: filePath, content }) => {
       if (response.status === 404 || response.status === 405) {
         const execRes = await execContainerShell(session, baseUrl, {
           path: "/workspace/.vlab_tmp/save_file.sh",
-          content: buildSaveShellScript(located, content),
+          content: buildSaveShellScript(located, normalizedContent),
           timeoutMs: fastTimeout,
         });
         if (!execRes.unsupported && execRes.output.includes("SUCCESS")) {
           recordHttpSuccess(baseUrl);
           return { proxied: true };
         }
-        const nativePayload = buildNativeSavePayload(session, located, content);
+        const nativePayload = buildNativeSavePayload(session, located, normalizedContent);
         if (nativePayload) {
           const nativeRes = await execContainerCode(session, baseUrl, { ...nativePayload, timeoutMs: fastTimeout });
           if (!nativeRes.unsupported && nativeRes.output.includes("SUCCESS")) {
@@ -837,6 +884,13 @@ export const saveToContainer = async (session, { path: filePath, content }) => {
       } else if (!response.ok) {
         throw new Error(`Failed to save file to container: HTTP ${response.status}`);
       } else {
+        if (shouldMirrorTerminalWorkspace(session, located, usedPrimarySave)) {
+          await execContainerShell(session, baseUrl, {
+            path: "/workspace/.vlab_tmp/mirror_save.sh",
+            content: buildMirrorToWorkspaceScript(located),
+            timeoutMs: fastTimeout,
+          }).catch(() => {});
+        }
         recordHttpSuccess(baseUrl);
         return { proxied: true };
       }
@@ -850,7 +904,7 @@ export const saveToContainer = async (session, { path: filePath, content }) => {
   }
 
   if (canUseSsmFallback()) {
-    return await saveSsmFallback(session, filePath, content);
+    return await saveSsmFallback(session, filePath, normalizedContent);
   }
   throw new Error(
     httpResponded
@@ -899,6 +953,15 @@ export const deleteFromContainer = async (session, filePath) => {
       } else if (!response.ok) {
         throw new Error(`Failed to delete file from container: HTTP ${response.status}`);
       } else {
+        // Some container agents only delete under one workspace root (/tmp/workspace/workspace vs /workspace),
+        // while listing scans both; clean up any secondary copy best-effort.
+        if (located.relative) {
+          await execContainerShell(session, baseUrl, {
+            path: "/workspace/.vlab_tmp/delete_file.sh",
+            content: buildDeleteShellScript(located),
+            timeoutMs: fastTimeout,
+          }).catch(() => {});
+        }
         recordHttpSuccess(baseUrl);
         return;
       }
@@ -929,37 +992,43 @@ export const deleteFromContainer = async (session, filePath) => {
 export const renameInContainer = async (session, oldPath, newPath) => {
   const cleanSrc = toWorkspacePath(oldPath).relative;
   const cleanDest = toWorkspacePath(newPath).relative;
-  const src = `/tmp/workspace/workspace/${cleanSrc}`;
-  const dest = `/tmp/workspace/workspace/${cleanDest}`;
-  const destDir = path.dirname(dest).replace(/\\/g, "/");
 
   const shellScript = `#!/bin/sh
 set -e
 CLEAN_SRC="${cleanSrc}"
 CLEAN_DEST="${cleanDest}"
+MOVED=0
 
-if [ -e "/tmp/workspace/workspace/$CLEAN_SRC" ]; then
-  SRC="/tmp/workspace/workspace/$CLEAN_SRC"
-  DEST="/tmp/workspace/workspace/$CLEAN_DEST"
-elif [ -e "/workspace/$CLEAN_SRC" ]; then
-  SRC="/workspace/$CLEAN_SRC"
-  DEST="/workspace/$CLEAN_DEST"
-elif [ -e "${src}" ]; then
-  SRC="${src}"
-  DEST="${dest}"
-else
+for ROOT in "/tmp/workspace/workspace" "/workspace"; do
+  if [ -e "$ROOT/$CLEAN_DEST" ] || [ -L "$ROOT/$CLEAN_DEST" ]; then
+    echo "DEST_EXISTS"
+    exit 1
+  fi
+done
+
+for ROOT in "/tmp/workspace/workspace" "/workspace"; do
+  SRC="$ROOT/$CLEAN_SRC"
+  DEST="$ROOT/$CLEAN_DEST"
+  if [ -e "$SRC" ] || [ -L "$SRC" ]; then
+    DEST_DIR=$(dirname "$DEST")
+    mkdir -p "$DEST_DIR" 2>/dev/null || true
+    mv "$SRC" "$DEST" 2>/dev/null || { cp -r "$SRC" "$DEST" && rm -rf "$SRC"; } 2>/dev/null || true
+    if [ -e "$DEST" ] || [ -L "$DEST" ]; then
+      MOVED=1
+    fi
+  fi
+done
+
+if [ "$MOVED" = "0" ]; then
   echo "SOURCE_MISSING"
   exit 1
 fi
 
-if [ -e "$DEST" ]; then
-  echo "DEST_EXISTS"
-  exit 1
+if [ -e "/tmp/workspace/workspace/$CLEAN_DEST" ] && [ -d /workspace ] && [ -w /workspace ] && [ ! -e "/workspace/$CLEAN_DEST" ]; then
+  mkdir -p "$(dirname "/workspace/$CLEAN_DEST")" 2>/dev/null || true
+  cp -a "/tmp/workspace/workspace/$CLEAN_DEST" "/workspace/$CLEAN_DEST" 2>/dev/null || true
 fi
 
-DEST_DIR=$(dirname "$DEST")
-mkdir -p "$DEST_DIR"
-mv "$SRC" "$DEST"
 echo "SUCCESS"
 `;
 

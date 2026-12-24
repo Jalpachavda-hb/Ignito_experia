@@ -467,7 +467,15 @@ const hasUsableCachedContent = (entry, filePath) =>
 const labFlags = (session) => {
   const labId = (session?.labId || "").toLowerCase();
   const labType = (session?.labType || "").toLowerCase();
-  return { isDotnet: labType === "dotnet" || labId === "dotnet-lab" || labId.includes("dotnet") };
+  const isDataScience =
+    labType === "datascience" ||
+    labType === "data-science" ||
+    labId === "data-science-lab" ||
+    labId === "datascience-lab";
+  return {
+    isDotnet: labType === "dotnet" || labId === "dotnet-lab" || labId.includes("dotnet"),
+    isDataScience,
+  };
 };
 
 const hydrateSubtype = async (session, sessionId) => {
@@ -482,6 +490,7 @@ const hydrateSubtype = async (session, sessionId) => {
 const HIDDEN_PATH_FILTER = (file) =>
   file.name !== "run_android_build.sh" &&
   file.name !== "sitecustomize.py" &&
+  file.name !== ".bash_history" &&
   !file.path.endsWith("/sitecustomize.py") &&
   !file.path.includes(".vlab_tmp") &&
   !file.path.includes(".tmp") &&
@@ -574,12 +583,15 @@ export const listFiles = async (sessionId, options = {}) => {
   const session = await getSession(sessionId);
   if (!session) return [];
   await hydrateSubtype(session, sessionId);
-  const { isDotnet } = labFlags(session);
+  const { isDotnet, isDataScience } = labFlags(session);
   const cached = Array.isArray(session.files) ? session.files : [];
   const savedEntries = cached.filter(isUserSaved);
 
   let tree;
-  if (canUseContainerWorkspace(session)) {
+  if (isDataScience) {
+    // Data Science-I uses the IDE editor without preloading files from the Jupyter container.
+    tree = cached;
+  } else if (canUseContainerWorkspace(session)) {
     tree = session.filesIndexed && !refresh ? cached : await listFromContainer(sessionId, session);
   } else if (session.taskArn) {
     // Container exists but the workspace is still bootstrapping (or not up yet).
@@ -633,7 +645,8 @@ export const getFile = async (sessionId, filePath) => {
     };
   }
 
-  if (canUseContainerWorkspace(session)) {
+  const { isDataScience } = labFlags(session);
+  if (canUseContainerWorkspace(session) && !isDataScience) {
     try {
       const content = await getFileContentFromContainer(session, filePath);
       if (content !== null && content !== undefined) {
@@ -733,13 +746,13 @@ export const upsertFile = async (sessionId, fileData) =>
     if (index >= 0) files[index] = record;
     else files.push(record);
 
+    const { isDataScience } = labFlags(session);
     const live = canUseContainerWorkspace(session);
-    // Before the workspace is ready the session store is the only copy: refuse up front (nothing
-    // written anywhere) if it cannot hold it.
-    if (!live) fitFilesToBudget(files, { keepPath: fileData.path });
+    // Before the workspace is ready (or when Data Science skips container sync) the session store holds the code.
+    if (!live || isDataScience) fitFilesToBudget(files, { keepPath: fileData.path });
 
     let syncError = null;
-    if (live) {
+    if (live && !isDataScience) {
       try {
         await saveToContainer(session, { path: fileData.path, content });
         record.syncPending = false;
@@ -810,7 +823,8 @@ export const deleteFile = async (sessionId, filePath) =>
     }
     const currentFiles = (session?.files || []).filter((f) => f.path !== filePath && !f.path.startsWith(`${filePath}/`));
     await writeSessionFiles(sessionId, currentFiles).catch((e) => console.warn(`[deleteFile] ${e.message}`));
-    if (canUseContainerWorkspace(session)) {
+    const { isDataScience } = labFlags(session);
+    if (canUseContainerWorkspace(session) && !isDataScience) {
       try {
         await deleteFromContainer(session, filePath);
       } catch (err) {
@@ -855,7 +869,8 @@ export const renameFile = async (sessionId, oldPath, newPath) =>
       }
     }
 
-    if (canUseContainerWorkspace(session)) {
+    const { isDataScience } = labFlags(session);
+    if (canUseContainerWorkspace(session) && !isDataScience) {
       await renameInContainer(session, oldPath, newPath);
     }
 

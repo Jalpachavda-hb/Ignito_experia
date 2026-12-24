@@ -28,6 +28,7 @@ import { useMvcRuntime } from './useMvcRuntime';
 import { MvcOutputPanel } from './MvcOutputPanel';
 import { MvcFinalView } from './MvcFinalView';
 import { actionProgressLabel } from './mvcRuntime';
+import Terminal from './Terminal';
 import {
   canonicalFrontendLabType,
   detectLanguage,
@@ -217,6 +218,29 @@ const extractConsoleOutput = (raw: string) => {
     res = (end === -1 ? body : body.slice(0, end)).replace(/^[\r\n]+/, '').trimEnd();
   }
   return cleanDotnetOutput(res);
+};
+
+// Ensure plot HTML inside the Plot tab iframe and Full Window tab can always scroll both vertically and horizontally.
+const normalizePlotHtml = (html: string) => {
+  let out = html
+    .replace(/overflow:\s*hidden\s*;/gi, 'overflow: auto;')
+    .replace(/html,\s*body\s*\{([^}]*?)height:\s*100%\s*;/gi, 'html, body {$1min-height: 100%;');
+
+  const isPlotly = /plotly-graph-div/i.test(out);
+  const hasMinWidth = /\.plotly-graph-div\s*\{[^}]*min-width\s*:/i.test(out);
+  const extraRules = [
+    'html, body { overflow: auto !important; }',
+    isPlotly && !hasMinWidth ? '.plotly-graph-div { width: 100% !important; min-width: 900px !important; }' : '',
+    '@media (max-width: 720px) { img { max-width: none !important; width: auto; margin: auto; } }',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const styleTag = `<style data-vlab-plot-scroll>${extraRules}</style>`;
+
+  if (!out.includes('data-vlab-plot-scroll')) {
+    out = /<\/head>/i.test(out) ? out.replace(/<\/head>/i, `${styleTag}</head>`) : `${styleTag}${out}`;
+  }
+  return out;
 };
 
 const isDotnetMvcPath = (filePath: string, content?: string) => {
@@ -473,6 +497,7 @@ const CloudEditor = ({
     (propSession?.labId || '').toLowerCase().includes('testing') ||
     (propSession?.labId || '').toLowerCase().includes('selenium');
   const isJava = canonicalLab === 'java';
+  const isTerminalTabSupported = Boolean(propSession?.sessionId);
   const multiLangOptions = getMultiLanguageOptions(labId, labType);
   const [selectedLang, setSelectedLang] = useState<string>('');
 
@@ -536,7 +561,8 @@ const CloudEditor = ({
   // Outcome of the last console Run: compiler diagnostics (build failure) and exit code.
   const [lastRun, setLastRun] = useState<{ outcome: RunOutcome; exitCode: number | null; diagnostics: RunDiagnostic[]; compiled: boolean } | null>(null);
   const outputScrollRef = useRef<HTMLDivElement>(null);
-  const [outputTab, setOutputTab] = useState<'output' | 'plot' | 'preview' | 'logs'>('output');
+  const [outputTab, setOutputTab] = useState<'output' | 'plot' | 'preview' | 'logs' | 'terminal'>('output');
+  const [hasOpenedTerminal, setHasOpenedTerminal] = useState(false);
   const [consoleInputValue, setConsoleInputValue] = useState('');
   const [outputWidth, setOutputWidth] = useState<number>(() => {
     try {
@@ -938,8 +964,18 @@ const CloudEditor = ({
                     if (!sessionId) return;
                     try {
                       setFiles((prev) => {
+                        const deletedActive =
+                          activeFileIndexRef.current >= 0 &&
+                          prev[activeFileIndexRef.current] &&
+                          (prev[activeFileIndexRef.current].path === file.path ||
+                            prev[activeFileIndexRef.current].path.startsWith(file.path + '/'));
                         const next = prev.filter((f) => f.path !== file.path && !f.path.startsWith(file.path + '/'));
                         filesRef.current = next;
+                        if (deletedActive) {
+                          setActiveFileIndex(next.length > 0 ? 0 : -1);
+                        } else if (activeFileIndexRef.current >= next.length) {
+                          setActiveFileIndex(next.length - 1);
+                        }
                         return next;
                       });
                       setOpenFilePaths((prev) => prev.filter((p) => p !== file.path && !p.startsWith(file.path + '/')));
@@ -3617,6 +3653,22 @@ const CloudEditor = ({
                     </button>
                   )}
 
+                  {isTerminalTabSupported && (
+                    <button
+                      onClick={() => {
+                        setHasOpenedTerminal(true);
+                        setOutputTab('terminal');
+                        if (isOutputCollapsed) setIsOutputCollapsed(false);
+                      }}
+                      className={`border-b-2 h-full px-2 flex items-center gap-2 text-xs font-bold transition-colors -mb-[1px] cursor-pointer ${
+                        outputTab === 'terminal' ? 'border-rose-600 text-rose-600' : 'border-transparent text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      <TerminalIcon size={14} className={outputTab === 'terminal' ? 'text-rose-600' : 'text-slate-400'} />
+                      <span>Terminal</span>
+                    </button>
+                  )}
+
                   {isAndroid && (
                     <button
                       onClick={() => {
@@ -3637,7 +3689,7 @@ const CloudEditor = ({
                   {outputTab === 'plot' && terminalOutput.plotHtml && (
                     <button
                       onClick={() => {
-                        const blob = new Blob([terminalOutput.plotHtml!], { type: 'text/html' });
+                        const blob = new Blob([normalizePlotHtml(terminalOutput.plotHtml!)], { type: 'text/html' });
                         const url = URL.createObjectURL(blob);
                         window.open(url, '_blank');
                       }}
@@ -3718,12 +3770,17 @@ const CloudEditor = ({
                   large empty gap, double scrollbars and clipped output. Long lines wrap instead of
                   scrolling sideways; the program's own line breaks are kept. */}
               <div className="bg-[#131722] flex-1 min-h-0 flex flex-col rounded-b-2xl overflow-hidden font-mono text-xs sm:text-sm text-slate-100 select-text">
-                {outputTab === 'plot' && terminalOutput.plotHtml ? (
-                  <div className="flex-1 min-h-0 p-2">
-                    <div className="relative w-full h-full flex flex-col bg-white rounded-xl overflow-hidden shadow-inner">
+                {isTerminalTabSupported && hasOpenedTerminal && propSession && (
+                  <div className={outputTab === 'terminal' ? 'flex-1 min-h-0 relative flex flex-col' : 'hidden'}>
+                    <Terminal session={propSession} hideHeader={true} isActive={outputTab === 'terminal'} sessionEnded={sessionEnded} />
+                  </div>
+                )}
+                {outputTab === 'terminal' ? null : outputTab === 'plot' && terminalOutput.plotHtml ? (
+                  <div className="flex-1 min-h-0 p-2 flex flex-col">
+                    <div className="relative w-full flex-1 min-h-0 flex flex-col bg-white rounded-xl overflow-hidden shadow-inner">
                       <iframe
-                        srcDoc={terminalOutput.plotHtml}
-                        className="w-full h-full border-0 bg-white"
+                        srcDoc={normalizePlotHtml(terminalOutput.plotHtml)}
+                        className="w-full h-full flex-1 border-0 bg-white"
                         title="Interactive Plot"
                         sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
                       />
