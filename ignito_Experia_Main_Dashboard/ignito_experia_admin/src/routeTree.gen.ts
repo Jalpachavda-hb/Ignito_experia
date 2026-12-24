@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as AuthenticatedIndexRouteImport } from './routes/_authenticated.index'
+import { Route as AuthenticatedUsersRouteImport } from './routes/_authenticated.users'
 import { Route as AuthenticatedUniversitiesRouteImport } from './routes/_authenticated.universities'
 import { Route as AuthenticatedTransactionsRouteImport } from './routes/_authenticated.transactions'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated.settings'
@@ -19,6 +20,7 @@ import { Route as AuthenticatedRevenueRouteImport } from './routes/_authenticate
 import { Route as AuthenticatedReportsRouteImport } from './routes/_authenticated.reports'
 import { Route as AuthenticatedProfileRouteImport } from './routes/_authenticated.profile'
 import { Route as AuthenticatedLabsRouteImport } from './routes/_authenticated.labs'
+import { Route as AuthenticatedLabCategoriesRouteImport } from './routes/_authenticated.lab-categories'
 import { Route as AuthenticatedCreditsRouteImport } from './routes/_authenticated.credits'
 
 const SignInRoute = SignInRouteImport.update({
@@ -33,6 +35,11 @@ const AuthenticatedRoute = AuthenticatedRouteImport.update({
 const AuthenticatedIndexRoute = AuthenticatedIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
+const AuthenticatedUsersRoute = AuthenticatedUsersRouteImport.update({
+  id: '/users',
+  path: '/users',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
 const AuthenticatedUniversitiesRoute =
@@ -72,6 +79,12 @@ const AuthenticatedLabsRoute = AuthenticatedLabsRouteImport.update({
   path: '/labs',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
+const AuthenticatedLabCategoriesRoute =
+  AuthenticatedLabCategoriesRouteImport.update({
+    id: '/lab-categories',
+    path: '/lab-categories',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
 const AuthenticatedCreditsRoute = AuthenticatedCreditsRouteImport.update({
   id: '/credits',
   path: '/credits',
@@ -82,6 +95,7 @@ export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedIndexRoute
   '/sign-in': typeof SignInRoute
   '/credits': typeof AuthenticatedCreditsRoute
+  '/lab-categories': typeof AuthenticatedLabCategoriesRoute
   '/labs': typeof AuthenticatedLabsRoute
   '/profile': typeof AuthenticatedProfileRoute
   '/reports': typeof AuthenticatedReportsRoute
@@ -89,10 +103,12 @@ export interface FileRoutesByFullPath {
   '/settings': typeof AuthenticatedSettingsRoute
   '/transactions': typeof AuthenticatedTransactionsRoute
   '/universities': typeof AuthenticatedUniversitiesRoute
+  '/users': typeof AuthenticatedUsersRoute
 }
 export interface FileRoutesByTo {
   '/sign-in': typeof SignInRoute
   '/credits': typeof AuthenticatedCreditsRoute
+  '/lab-categories': typeof AuthenticatedLabCategoriesRoute
   '/labs': typeof AuthenticatedLabsRoute
   '/profile': typeof AuthenticatedProfileRoute
   '/reports': typeof AuthenticatedReportsRoute
@@ -100,6 +116,7 @@ export interface FileRoutesByTo {
   '/settings': typeof AuthenticatedSettingsRoute
   '/transactions': typeof AuthenticatedTransactionsRoute
   '/universities': typeof AuthenticatedUniversitiesRoute
+  '/users': typeof AuthenticatedUsersRoute
   '/': typeof AuthenticatedIndexRoute
 }
 export interface FileRoutesById {
@@ -107,6 +124,7 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteWithChildren
   '/sign-in': typeof SignInRoute
   '/_authenticated/credits': typeof AuthenticatedCreditsRoute
+  '/_authenticated/lab-categories': typeof AuthenticatedLabCategoriesRoute
   '/_authenticated/labs': typeof AuthenticatedLabsRoute
   '/_authenticated/profile': typeof AuthenticatedProfileRoute
   '/_authenticated/reports': typeof AuthenticatedReportsRoute
@@ -114,6 +132,7 @@ export interface FileRoutesById {
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/_authenticated/transactions': typeof AuthenticatedTransactionsRoute
   '/_authenticated/universities': typeof AuthenticatedUniversitiesRoute
+  '/_authenticated/users': typeof AuthenticatedUsersRoute
   '/_authenticated/': typeof AuthenticatedIndexRoute
 }
 export interface FileRouteTypes {
@@ -122,6 +141,7 @@ export interface FileRouteTypes {
     | '/'
     | '/sign-in'
     | '/credits'
+    | '/lab-categories'
     | '/labs'
     | '/profile'
     | '/reports'
@@ -129,10 +149,12 @@ export interface FileRouteTypes {
     | '/settings'
     | '/transactions'
     | '/universities'
+    | '/users'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/sign-in'
     | '/credits'
+    | '/lab-categories'
     | '/labs'
     | '/profile'
     | '/reports'
@@ -140,12 +162,14 @@ export interface FileRouteTypes {
     | '/settings'
     | '/transactions'
     | '/universities'
+    | '/users'
     | '/'
   id:
     | '__root__'
     | '/_authenticated'
     | '/sign-in'
     | '/_authenticated/credits'
+    | '/_authenticated/lab-categories'
     | '/_authenticated/labs'
     | '/_authenticated/profile'
     | '/_authenticated/reports'
@@ -153,6 +177,7 @@ export interface FileRouteTypes {
     | '/_authenticated/settings'
     | '/_authenticated/transactions'
     | '/_authenticated/universities'
+    | '/_authenticated/users'
     | '/_authenticated/'
   fileRoutesById: FileRoutesById
 }
@@ -182,6 +207,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof AuthenticatedIndexRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/users': {
+      id: '/_authenticated/users'
+      path: '/users'
+      fullPath: '/users'
+      preLoaderRoute: typeof AuthenticatedUsersRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/universities': {
@@ -233,6 +265,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedLabsRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
+    '/_authenticated/lab-categories': {
+      id: '/_authenticated/lab-categories'
+      path: '/lab-categories'
+      fullPath: '/lab-categories'
+      preLoaderRoute: typeof AuthenticatedLabCategoriesRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
     '/_authenticated/credits': {
       id: '/_authenticated/credits'
       path: '/credits'
@@ -245,6 +284,7 @@ declare module '@tanstack/react-router' {
 
 interface AuthenticatedRouteChildren {
   AuthenticatedCreditsRoute: typeof AuthenticatedCreditsRoute
+  AuthenticatedLabCategoriesRoute: typeof AuthenticatedLabCategoriesRoute
   AuthenticatedLabsRoute: typeof AuthenticatedLabsRoute
   AuthenticatedProfileRoute: typeof AuthenticatedProfileRoute
   AuthenticatedReportsRoute: typeof AuthenticatedReportsRoute
@@ -252,11 +292,13 @@ interface AuthenticatedRouteChildren {
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
   AuthenticatedTransactionsRoute: typeof AuthenticatedTransactionsRoute
   AuthenticatedUniversitiesRoute: typeof AuthenticatedUniversitiesRoute
+  AuthenticatedUsersRoute: typeof AuthenticatedUsersRoute
   AuthenticatedIndexRoute: typeof AuthenticatedIndexRoute
 }
 
 const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedCreditsRoute: AuthenticatedCreditsRoute,
+  AuthenticatedLabCategoriesRoute: AuthenticatedLabCategoriesRoute,
   AuthenticatedLabsRoute: AuthenticatedLabsRoute,
   AuthenticatedProfileRoute: AuthenticatedProfileRoute,
   AuthenticatedReportsRoute: AuthenticatedReportsRoute,
@@ -264,6 +306,7 @@ const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
   AuthenticatedTransactionsRoute: AuthenticatedTransactionsRoute,
   AuthenticatedUniversitiesRoute: AuthenticatedUniversitiesRoute,
+  AuthenticatedUsersRoute: AuthenticatedUsersRoute,
   AuthenticatedIndexRoute: AuthenticatedIndexRoute,
 }
 

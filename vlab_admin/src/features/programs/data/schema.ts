@@ -12,14 +12,35 @@ export const programSchema = z.object({
   id: z.string(),
   name: z.string(),
   code: z.string(),
-  degree: programDegreeSchema,
-  durationYears: z.number().min(1).max(5),
-  totalCourses: z.number(),
-  totalSemesters: z.number(),
-  totalStudents: z.number(),
-  totalLabs: z.number(),
-  status: z.union([z.literal('active'), z.literal('inactive')]),
-  createdAt: z.date(),
-  updatedAt: z.date(),
+  degree: z.string(),
+  durationYears: z.number().optional(),
+  durationText: z.string().optional(),
+  totalCourses: z.number().optional(),
+  totalSemesters: z.number().optional(),
+  totalStudents: z.number().optional(),
+  totalLabs: z.number().optional(),
+  status: z.union([z.literal('active'), z.literal('inactive'), z.string()]),
+  createdAt: z.date().optional(),
+  updatedAt: z.date().optional(),
+  rawLmsData: z.any().optional(),
 })
 export type Program = z.infer<typeof programSchema>
+
+export interface ProgramCourseItem {
+  id: string
+  programId: string
+  programCode: string
+  semesterNumber: number
+  semesterId?: string
+  semesterName: string
+  name: string
+  code: string
+  program: string
+  totalSemesters: number
+  studentsCount?: number
+  labsAssigned: number
+  mappedLabTitle?: string | null
+  status: 'active' | 'draft' | 'archived' | 'elective'
+  description?: string
+  courseType?: string
+}

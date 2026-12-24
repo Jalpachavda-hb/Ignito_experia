@@ -27,7 +27,7 @@ class UserService {
   }
 
   async createUser(userData) {
-    const { fullName, email, phoneNumber, roleId, status, enrollmentNumber, programId, semesterId, password, createdBy } = userData;
+    const { fullName, email, phoneNumber, roleId, status, enrollmentNumber, programId, semesterId, password, createdBy, tenantId } = userData;
     if (!email) throw badRequest("Email is required");
     if (!roleId) throw badRequest("Role is required");
 
@@ -37,7 +37,7 @@ class UserService {
       throw badRequest("Email is already registered");
     }
 
-    const passwordHash = hashPassword(password || "password123");
+    const passwordHash = await hashPassword(password || "password123");
     
     return await userRepository.insert({
       fullName: fullName || "New User",
@@ -49,6 +49,7 @@ class UserService {
       enrollmentNumber,
       programId: programId ? parseInt(programId, 10) : null,
       semesterId: semesterId ? parseInt(semesterId, 10) : null,
+      tenantId: tenantId || null,
       createdBy: createdBy ? parseInt(createdBy, 10) : null
     });
   }
@@ -84,7 +85,7 @@ class UserService {
     if (!user) throw badRequest("User not found");
     if (!newPassword) throw badRequest("New password is required");
 
-    const passwordHash = hashPassword(newPassword);
+    const passwordHash = await hashPassword(newPassword);
     await userRepository.updatePassword(userId, passwordHash);
     return { success: true, message: "Password reset successfully" };
   }

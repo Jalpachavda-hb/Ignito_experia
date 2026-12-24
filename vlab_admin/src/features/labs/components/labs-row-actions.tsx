@@ -17,7 +17,7 @@ interface LabsRowActionsProps {
 export function LabsRowActions({ row }: LabsRowActionsProps) {
   const { setDialogOpen, setCurrentRow } = useLabs()
 
-  const handleAction = (action: 'view' | 'edit' | 'delete') => {
+  const handleAction = (action: 'view' | 'readMore' | 'edit' | 'delete') => {
     setCurrentRow(row.original)
     setDialogOpen(action)
   }
@@ -36,6 +36,9 @@ export function LabsRowActions({ row }: LabsRowActionsProps) {
       <DropdownMenuContent align='end' className='w-[160px]'>
         <DropdownMenuItem onClick={() => handleAction('view')}>
           View Details
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => handleAction('readMore')}>
+          Read More
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

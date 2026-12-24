@@ -1,33 +1,74 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { Search as SearchIcon, Filter, RefreshCw } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { Search as SearchIcon, Filter, RefreshCw, ShoppingCart, CheckCircle2 } from 'lucide-react'
 import { cn, formatCurrency } from '@/lib/utils'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { ProfileDropdown } from '@/components/profile-dropdown'
+import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
+import { apiRequest } from '@/services/api'
 
 export const Route = createFileRoute('/_authenticated/transactions')({
   component: TransactionsPage,
 })
 
-const TRANSACTIONS = [
-  { id: 'TXN-90231', university: 'Pune Tech University', type: 'subscription', plan: 'Enterprise Plan Year 1', amount: 350000, date: '2026-06-28 11:24', status: 'completed' },
-  { id: 'TXN-90230', university: 'Mumbai Digital Institute', type: 'credit_purchase', plan: '50,000 Labs Pack', amount: 45000, date: '2026-06-27 15:40', status: 'completed' },
-  { id: 'TXN-90229', university: 'Bangalore CS Academy', type: 'subscription', plan: 'Enterprise Plan Q3 Renewal', amount: 95000, date: '2026-06-25 09:12', status: 'completed' },
-  { id: 'TXN-90228', university: 'Delhi Innovation College', type: 'credit_purchase', plan: '10,000 Labs Pack', amount: 10000, date: '2026-06-22 17:33', status: 'completed' },
-  { id: 'TXN-90227', university: 'Chennai Engineering College', type: 'subscription', plan: 'Standard Plan Year 1', amount: 180000, date: '2026-06-20 14:10', status: 'completed' },
-  { id: 'TXN-90226', university: 'Pune Tech University', type: 'credit_purchase', plan: '100,000 Labs Extra', amount: 80000, date: '2026-06-18 10:05', status: 'pending' },
-]
+interface StudentPurchaseTransaction {
+  TransactionId: number
+  UserId: number
+  StudentName: string
+  StudentEmail: string
+  StudentPhone: string
+  LabId: string
+  LabTitle: string
+  Credits: string | number
+  Amount: string | number
+  Currency: string
+  PaymentReference: string
+  IdempotencyKey: string
+  Status: string
+  PurchasedAt: string
+}
 
 export default function TransactionsPage() {
   const [searchQuery, setSearchQuery] = useState('')
   const [filterType, setFilterType] = useState('all')
 
-  const filteredTxns = TRANSACTIONS.filter(t => {
-    const matchesSearch = t.university.toLowerCase().includes(searchQuery.toLowerCase()) || t.id.toLowerCase().includes(searchQuery.toLowerCase())
-    const matchesType = filterType === 'all' || t.type === filterType
+  const { data: statsRes, isLoading, refetch, isRefetching } = useQuery({
+    queryKey: ['owner-transactions-list'],
+    queryFn: () => apiRequest<{ success: boolean; studentLabPurchases: StudentPurchaseTransaction[] }>('/admin/dashboard/stats'),
+  })
+
+  const rawPurchases = statsRes?.studentLabPurchases || []
+
+  const transactions = rawPurchases.map((p) => ({
+    id: p.PaymentReference || `TXN-${p.TransactionId}`,
+    student: p.StudentName || `Student #${p.UserId}`,
+    email: p.StudentEmail,
+    type: 'Direct Lab Purchase',
+    labTitle: p.LabTitle,
+    tokens: Number(p.Credits),
+    amount: Number(p.Amount),
+    date: p.PurchasedAt ? new Date(p.PurchasedAt).toLocaleDateString() : 'Recent',
+    status: p.Status || 'Completed',
+  }))
+
+  const filteredTxns = transactions.filter((t) => {
+    const q = searchQuery.toLowerCase().trim()
+    const matchesSearch =
+      !q ||
+      t.student.toLowerCase().includes(q) ||
+      t.email.toLowerCase().includes(q) ||
+      t.id.toLowerCase().includes(q) ||
+      t.labTitle.toLowerCase().includes(q)
+
+    const matchesType =
+      filterType === 'all' ||
+      (filterType === 'direct_purchase' && t.type === 'Direct Lab Purchase')
+
     return matchesSearch && matchesType
   })
 
@@ -35,35 +76,35 @@ export default function TransactionsPage() {
     <>
       <Header>
         <Search />
-        <div className='ml-auto flex items-center space-x-4'>
+        <div className="ml-auto flex items-center space-x-4">
           <ThemeSwitch />
           <ProfileDropdown />
         </div>
       </Header>
 
       <Main>
-        <div className="space-y-6">
+        <div className="space-y-6 max-w-[1600px] mx-auto py-6 px-4 sm:px-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h1 className="text-3xl font-bold tracking-tight text-foreground">Transaction Management</h1>
-              <p className="text-sm text-muted-foreground mt-1">
-                Real-time audit log of SaaS subscription invoices and institutional package top-ups.
+              <p className="text-sm text-muted-foreground mt-1 font-medium">
+                Real-time audit log of direct student lab purchases, token orders, and Razorpay payment references.
               </p>
             </div>
-            <button className="flex items-center gap-2 px-4 py-2 rounded-xl bg-secondary border border-border text-xs font-semibold hover:bg-accent transition-colors">
-              <RefreshCw className="h-3.5 w-3.5" />
-              Refresh Ledger
-            </button>
+            <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isRefetching} className="gap-2">
+              <RefreshCw className={cn('h-4 w-4', isRefetching && 'animate-spin')} />
+              Refresh Transactions
+            </Button>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border/50 pb-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="relative w-full max-w-sm">
-              <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <input
+              <SearchIcon className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
                 value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Search by college or txn ID..."
-                className="w-full pl-9 pr-4 py-2 rounded-xl bg-secondary border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search by student, lab or payment ID..."
+                className="pl-10 rounded-full bg-secondary/30 border border-border/50 text-sm focus-visible:ring-2 focus-visible:ring-primary/40 h-10"
               />
             </div>
 
@@ -71,65 +112,86 @@ export default function TransactionsPage() {
               <Filter className="h-4 w-4 text-muted-foreground" />
               <select
                 value={filterType}
-                onChange={e => setFilterType(e.target.value)}
-                className="px-3 py-1.5 rounded-xl bg-secondary border border-border text-xs focus:outline-none focus:ring-2 focus:ring-primary/40 appearance-none pr-8 relative"
+                onChange={(e) => setFilterType(e.target.value)}
+                className="px-4 py-2 rounded-full bg-card border border-border/60 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-primary/40"
               >
                 <option value="all">All Types</option>
-                <option value="subscription">Subscriptions</option>
-                <option value="credit_purchase">Credit Purchases</option>
+                <option value="direct_purchase">Direct Lab Purchases</option>
               </select>
             </div>
           </div>
 
-          <div className="rounded-xl border border-border overflow-hidden bg-card">
-            <table className="w-full">
-              <thead>
-                <tr className="border-b border-border bg-secondary/50">
-                  <th className="px-4 py-3.5 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Transaction ID</th>
-                  <th className="px-4 py-3.5 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">University</th>
-                  <th className="px-4 py-3.5 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Type</th>
-                  <th className="px-4 py-3.5 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Details</th>
-                  <th className="px-4 py-3.5 text-right text-xs font-semibold text-muted-foreground uppercase tracking-wider">Amount</th>
-                  <th className="px-4 py-3.5 text-center text-xs font-semibold text-muted-foreground uppercase tracking-wider">Status</th>
-                  <th className="px-4 py-3.5 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Date</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredTxns.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-4 py-12 text-center text-sm text-muted-foreground">
-                      No transaction records match the filters.
-                    </td>
+          {/* Table */}
+          <div className="rounded-2xl border border-border/60 overflow-hidden bg-card shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead>
+                  <tr className="border-b border-border/60 bg-muted/40 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                    <th className="py-4 px-6">PAYMENT / TXN ID</th>
+                    <th className="py-4 px-6">DIRECT STUDENT</th>
+                    <th className="py-4 px-6">TRANSACTION TYPE</th>
+                    <th className="py-4 px-6">PURCHASED LAB & TOKENS</th>
+                    <th className="py-4 px-6 text-right">AMOUNT</th>
+                    <th className="py-4 px-6 text-center">STATUS</th>
+                    <th className="py-4 px-6">DATE</th>
                   </tr>
-                ) : (
-                  filteredTxns.map(t => (
-                    <tr key={t.id} className="border-b border-border/50 hover:bg-secondary/15 transition-colors">
-                      <td className="px-4 py-3.5 text-sm font-mono font-semibold text-foreground">{t.id}</td>
-                      <td className="px-4 py-3.5 text-sm font-semibold text-foreground">{t.university}</td>
-                      <td className="px-4 py-3.5 text-sm">
-                        <span className={cn(
-                          'text-xs font-bold px-2.5 py-0.5 rounded-full capitalize border',
-                          t.type === 'subscription' ? 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20' : 'bg-pink-500/10 text-pink-400 border-pink-500/20'
-                        )}>
-                          {t.type.replace('_', ' ')}
-                        </span>
+                </thead>
+                <tbody className="divide-y divide-border/40">
+                  {isLoading ? (
+                    <tr>
+                      <td colSpan={7} className="py-12 text-center text-sm text-muted-foreground">
+                        <RefreshCw className="h-5 w-5 animate-spin mx-auto mb-2 text-primary" />
+                        Loading transaction audit log...
                       </td>
-                      <td className="px-4 py-3.5 text-sm text-foreground">{t.plan}</td>
-                      <td className="px-4 py-3.5 text-right text-sm text-foreground font-bold font-mono">{formatCurrency(t.amount)}</td>
-                      <td className="px-4 py-3.5 text-center text-sm">
-                        <span className={cn(
-                          'text-xs font-bold px-2.5 py-0.5 rounded-full capitalize border',
-                          t.status === 'completed' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-                        )}>
-                          {t.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5 text-sm text-muted-foreground font-mono">{t.date}</td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : filteredTxns.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-12 text-center text-sm text-muted-foreground">
+                        No transaction records found matching your filter criteria.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredTxns.map((t) => (
+                      <tr key={t.id} className="hover:bg-muted/30 transition-colors">
+                        <td className="py-4 px-6 font-mono font-bold text-xs text-foreground">{t.id}</td>
+                        <td className="py-4 px-6">
+                          <div className="font-bold text-foreground">{t.student}</div>
+                          <div className="text-[11px] text-muted-foreground font-mono">{t.email}</div>
+                        </td>
+                        <td className="py-4 px-6">
+                          <span className="text-xs font-semibold px-3 py-1 rounded-full border inline-block bg-violet-500/15 text-violet-600 dark:text-violet-400 border-violet-500/20">
+                            {t.type}
+                          </span>
+                        </td>
+                        <td className="py-4 px-6 text-foreground font-medium">
+                          {t.labTitle}
+                          <span className="text-xs text-amber-600 dark:text-amber-400 font-bold block">
+                            {t.tokens} Tokens
+                          </span>
+                        </td>
+                        <td className="py-4 px-6 text-right font-bold text-foreground font-mono">
+                          {formatCurrency(t.amount)}
+                        </td>
+                        <td className="py-4 px-6 text-center">
+                          <span className="text-xs font-semibold px-3 py-1 rounded-full border inline-flex items-center gap-1 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/20">
+                            <CheckCircle2 className="h-3 w-3" />
+                            {t.status}
+                          </span>
+                        </td>
+                        <td className="py-4 px-6 text-xs text-muted-foreground font-mono">{t.date}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination / Total count Bar */}
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-6 py-4 border-t border-border/60 bg-muted/20 text-xs font-medium">
+              <span className="text-muted-foreground">
+                Showing {filteredTxns.length} direct purchase transaction records
+              </span>
+            </div>
           </div>
         </div>
       </Main>

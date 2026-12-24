@@ -6,6 +6,7 @@ import { LabsProvider, useLabs } from './context/labs-context'
 import { LabActionDialog } from './components/lab-action-dialog'
 import { LabDeleteDialog } from './components/lab-delete-dialog'
 import { LabDetailsDrawer } from './components/lab-details-drawer'
+import { QuickCategoryModal } from './components/quick-category-modal'
 import { useLabsQuery } from './data/api'
 import { cn } from '@/lib/utils'
 import { Header } from '@/components/layout/header'
@@ -17,6 +18,7 @@ import { ProfileDropdown } from '@/components/profile-dropdown'
 function LabsViewContent() {
   const { dialogOpen, setDialogOpen, currentRow, setCurrentRow } = useLabs()
   const [activeTab, setActiveTab] = useState<string>('active')
+  const [addCategoryOpen, setAddCategoryOpen] = useState(false)
   const { data: labsData = [], isLoading, isError } = useLabsQuery(activeTab === 'all' ? undefined : activeTab)
 
   const handleCreate = () => {
@@ -62,13 +64,23 @@ function LabsViewContent() {
                 Global virtual lab catalog. Create, edit, and configure virtual environments for all SaaS customers.
               </p>
             </div>
-            <button
-              onClick={handleCreate}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90 active:scale-98 transition-all shadow-lg shadow-primary/20"
-            >
-              <Plus className="h-4 w-4" />
-              Create New Lab
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setAddCategoryOpen(true)}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-primary/10 text-primary border border-primary/25 hover:bg-primary hover:text-primary-foreground text-sm font-semibold transition-all cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                Add Category
+              </button>
+              <button
+                onClick={handleCreate}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90 active:scale-98 transition-all shadow-lg shadow-primary/20 cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                Create New Lab
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border/50 pb-2">
@@ -155,6 +167,11 @@ function LabsViewContent() {
             open={dialogOpen === 'create'}
             mode='create'
             onOpenChange={handleDialogChange}
+          />
+
+          <QuickCategoryModal
+            open={addCategoryOpen}
+            onOpenChange={setAddCategoryOpen}
           />
 
           {currentRow && (

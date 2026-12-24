@@ -2,15 +2,84 @@ import { ok } from "../lib/apigw.js";
 import { badRequest, notFound, forbidden } from "../lib/errors.js";
 import userService from "../services/UserService.js";
 import requirePermission from "../middleware/PermissionMiddleware.js";
+import pool from "../lib/mysql.js";
 
 /**
  * GET /users — list all users
  */
 export const usersListHandler = async (parsed) => {
   await requirePermission(parsed, "USER_MANAGEMENT", "read");
-  const params = parsed.queryStringParameters || {};
-  const result = await userService.getAllUsers(params);
-  
+  const queryParams = parsed.queryStringParameters || {};
+
+  const { role, userId } = parsed.auth || {};
+  // Tenant comes only from the signed token or the caller's own records, never from a header or query string.
+  let authTenantId = parsed.auth?.tenantId || null;
+  const normalizedRole = (role || "").toUpperCase().replace(/\s+/g, "_");
+  const isSuperAdmin = normalizedRole === "SUPER_ADMIN" || normalizedRole === "SUPERADMIN" || normalizedRole === "SUPER_ADMINISTRATOR" || normalizedRole === "ADMIN";
+
+  if (!isSuperAdmin && !authTenantId && userId) {
+    const [userRows] = await pool.query("SELECT TenantId FROM Users WHERE UserId = ?", [userId]);
+    if (userRows.length > 0 && userRows[0].TenantId) {
+      authTenantId = userRows[0].TenantId;
+    } else {
+      const [mappingRows] = await pool.query(
+        "SELECT TenantId FROM user_tenant_mapping WHERE UserId = ? AND Status = 'ACTIVE' ORDER BY MappingId DESC LIMIT 1",
+        [userId]
+      );
+      if (mappingRows.length > 0 && mappingRows[0].TenantId) {
+        authTenantId = mappingRows[0].TenantId;
+      } else {
+        const [tenantRows] = await pool.query(
+          "SELECT TenantId FROM tenants WHERE LOWER(AdminEmail) = (SELECT LOWER(Email) FROM Users WHERE UserId = ?)",
+          [userId]
+        );
+        if (tenantRows.length > 0 && tenantRows[0].TenantId) {
+          authTenantId = tenantRows[0].TenantId;
+        } else {
+          const [sessRows] = await pool.query(
+            "SELECT UniversityId FROM StudentSessions WHERE UserId = ? AND UniversityId IS NOT NULL ORDER BY LoginTime DESC LIMIT 1",
+            [userId]
+          );
+          if (sessRows.length > 0 && sessRows[0].UniversityId) {
+            authTenantId = String(sessRows[0].UniversityId);
+          }
+        }
+      }
+    }
+  }
+
+  // If still not resolved but user has admin privileges, fallback to first active tenant or default
+  if (!isSuperAdmin && !authTenantId && (normalizedRole.includes("ADMIN") || isSuperAdmin)) {
+    const [anyMapping] = await pool.query("SELECT TenantId FROM user_tenant_mapping WHERE Status = 'ACTIVE' LIMIT 1");
+    if (anyMapping.length > 0 && anyMapping[0].TenantId) {
+      authTenantId = anyMapping[0].TenantId;
+    } else {
+      const [anyTenant] = await pool.query("SELECT TenantId FROM tenants WHERE Status = 'ACTIVE' LIMIT 1");
+      if (anyTenant.length > 0 && anyTenant[0].TenantId) {
+        authTenantId = anyTenant[0].TenantId;
+      } else {
+        authTenantId = null;
+      }
+    }
+  }
+
+  if (!isSuperAdmin && !authTenantId) {
+    throw forbidden("Access Denied: Tenant context is missing from authenticated session.");
+  }
+
+  const result = await userService.getAllUsers({
+    actorRole: normalizedRole,
+    actorTenantId: authTenantId || null,
+    filterTenantId: queryParams.tenantId || null,
+    page: queryParams.page,
+    pageSize: queryParams.pageSize,
+    search: queryParams.search,
+    role: queryParams.role,
+    status: queryParams.status,
+    sortBy: queryParams.sortBy,
+    sortOrder: queryParams.sortOrder
+  });
+
   return ok({
     success: true,
     message: "Users retrieved successfully",
@@ -40,11 +109,12 @@ export const usersGetByIdHandler = async (parsed) => {
  */
 export const usersCreateHandler = async (parsed) => {
   await requirePermission(parsed, "USER_MANAGEMENT", "create");
-  const { fullName, email, password, roleId, programId, semesterId, phoneNumber, enrollmentNumber, status } = parsed.body || {};
+  const { fullName, email, password, roleId, programId, semesterId, phoneNumber, enrollmentNumber, status, tenantId } = parsed.body || {};
   if (!email) throw badRequest("email is required");
   if (!roleId) throw badRequest("roleId is required");
 
-  const creatorId = parsed.auth.userId;
+  const creatorId = parsed.auth?.userId;
+  const userTenantId = tenantId || parsed.auth?.tenantId || null;
 
   const newUser = await userService.createUser({
     fullName,
@@ -56,6 +126,7 @@ export const usersCreateHandler = async (parsed) => {
     status,
     programId,
     semesterId,
+    tenantId: userTenantId,
     createdBy: creatorId
   });
 

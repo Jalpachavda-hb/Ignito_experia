@@ -3,7 +3,6 @@ import { ok } from "../lib/apigw.js";
 import { forbidden, notFound } from "../lib/errors.js";
 import { getSession } from "../services/sessionRepository.js";
 import { getLabRuntime, getContainerHost } from "../lib/labTools.js";
-import { executeInContainer } from "../services/containerClient.js";
 import { ENV } from "../config/env.js";
 
 export const jupyterHealthHandler = async ({ pathParameters, auth }) => {
@@ -21,7 +20,6 @@ export const jupyterHealthHandler = async ({ pathParameters, auth }) => {
     return ok({
       reachable: false,
       message: "Jupyter container is not ready yet",
-      host: host || null,
       port,
     });
   }
@@ -54,44 +52,51 @@ export const jupyterHealthHandler = async ({ pathParameters, auth }) => {
     });
   };
 
-  try {
-    let isReady = await checkPort(host, port);
-
-    // SSM Fallback if direct TCP connection fails (e.g. local dev server trying to reach private VPC IP)
-    if (!isReady && session.taskArn) {
-      console.log(`[jupyterHealth] Direct TCP check failed for ${host}:${port}. Trying SSM container process check...`);
-      try {
-        const payload = {
-          path: "/tmp/jupyter_check.sh",
-          language: "bash",
-          content: "pgrep -f jupyter >/dev/null && echo 'OK' || echo 'FAIL'"
-        };
-        const res = await executeInContainer(session, payload, { forceSsm: true });
-        if (res && res.output && res.output.includes("OK")) {
-          console.log("[jupyterHealth] SSM container process check succeeded. Marking as ready!");
-          isReady = true;
-        }
-      } catch (ssmErr) {
-        console.warn("[jupyterHealth] SSM process check failed:", ssmErr.message);
-      }
+  // Probe Jupyter with the session's JUPYTER_TOKEN. 401/403 means the container's token
+  // doesn't match (e.g. the task started without it): the UI shows "Reconnect" instead of a login page.
+  const probeJupyter = async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    try {
+      const headers = session.jupyterToken ? { Authorization: `token ${session.jupyterToken}` } : {};
+      const res = await fetch(`http://${host}:${port}/api/status`, { headers, signal: controller.signal });
+      return res.status;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
     }
+  };
 
-    return ok({
-      ready: isReady,
-      reachable: isReady,
-      status: isReady ? 200 : 503,
-      host,
-      port,
-    });
+  const base = { service: "jupyter", timestamp: new Date().toISOString(), port };
+  try {
+    const isOpen = await checkPort(host, port);
+    if (!isOpen) {
+      return ok({ ...base, status: "error", httpStatus: 503, ready: false, reachable: false });
+    }
+    const httpStatus = await probeJupyter();
+    if (httpStatus === 401 || httpStatus === 403) {
+      return ok({
+        ...base,
+        status: "auth_required",
+        httpStatus,
+        ready: false,
+        reachable: true,
+        message: "Jupyter is running but rejected the session secret. Reconnect or restart the lab.",
+      });
+    }
+    // Port open but HTTP not answering yet (still booting) counts as not ready.
+    const isReady = httpStatus !== null && httpStatus < 500;
+    return ok({ ...base, status: isReady ? "ok" : "error", httpStatus: httpStatus ?? 503, ready: isReady, reachable: true });
   } catch (err) {
-    console.error("[jupyterHealth] socket check failed for", host, port, err.message);
+    console.error("[jupyterHealth] check failed:", err.message);
     return ok({
+      ...base,
+      status: "error",
+      httpStatus: 503,
       ready: false,
       reachable: false,
       message: "Jupyter container check encountered an error",
-      host,
-      port,
-      error: err.message,
     });
   }
 };

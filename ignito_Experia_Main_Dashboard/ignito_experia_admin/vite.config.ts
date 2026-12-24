@@ -5,6 +5,7 @@ import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
 import path from "path";
 
 export default defineConfig({
+  base: process.env.VITE_BASE || "/",
   plugins: [
     TanStackRouterVite({ target: "react", autoCodeSplitting: true }),
     react(),
@@ -18,5 +19,6 @@ export default defineConfig({
   server: {
     port: 5174,
     host: "0.0.0.0",
+    allowedHosts: true,
   },
 });

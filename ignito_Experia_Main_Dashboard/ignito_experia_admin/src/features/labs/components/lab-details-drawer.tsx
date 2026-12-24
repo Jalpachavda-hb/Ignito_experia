@@ -1,4 +1,4 @@
-import { Pencil, Trash2, FlaskConical, Clock, Zap, Cpu, CalendarDays } from 'lucide-react'
+import { Pencil, Trash2, FlaskConical, Cpu, CalendarDays, Coins } from 'lucide-react'
 import { type Lab } from '../data/schema'
 import { cn, formatDateTime } from '@/lib/utils'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
@@ -62,10 +62,9 @@ export function LabDetailsDrawer({ lab, open, onOpenChange, onEdit, onDelete }: 
             </div>
           )}
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             {[
-              { icon: Zap, label: 'Credits', value: lab.credits },
-              { icon: Clock, label: 'Duration', value: `${lab.durationMinutes} min` },
+              { icon: Coins, label: 'Price (60T)', value: `₹${lab.baseTokenPrice ?? 100}` },
               { icon: Cpu, label: 'Runtime', value: lab.runtimeType?.toUpperCase() || 'IDE' },
             ].map(({ icon: Icon, label, value }) => (
               <div key={label} className="glass rounded-xl p-3 text-center border border-border">
@@ -83,8 +82,6 @@ export function LabDetailsDrawer({ lab, open, onOpenChange, onEdit, onDelete }: 
                 { label: 'Task Definition', value: lab.taskDefinition },
                 { label: 'Runtime Path', value: lab.runtimePath },
                 { label: 'Runtime Port', value: lab.runtimePort ? String(lab.runtimePort) : null },
-                { label: 'Semester', value: lab.semester },
-                { label: 'Complexity', value: lab.complexity },
                 { label: 'Display Order', value: String(lab.displayOrder ?? 0) },
               ].filter(item => item.value).map(({ label, value }) => (
                 <div key={label} className="flex items-center justify-between py-2 border-b border-border/50">

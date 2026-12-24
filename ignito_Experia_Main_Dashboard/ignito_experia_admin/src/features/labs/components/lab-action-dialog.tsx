@@ -6,7 +6,16 @@ import { toast } from 'sonner'
 import { Loader2 } from 'lucide-react'
 import { type Lab, labSchema } from '../data/schema'
 import { useCreateLabMutation, useUpdateLabMutation, useRuntimeTypesQuery } from '../data/api'
+import { useCategoriesQuery } from '../../lab-categories/data/api'
 import { cn } from '@/lib/utils'
+import { LabDetailsSection } from '../lab-details/lab-details-section'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 
 
 
@@ -16,6 +25,7 @@ const formSchema = labSchema
     updatedAt: true,
     isDeleted: true,
     dbId: true,
+    categoryName: true,
   })
   .extend({
     isEdit: z.boolean(),
@@ -36,12 +46,14 @@ export function LabActionDialog({ currentRow, mode, open, onOpenChange }: LabAct
   const createMutation = useCreateLabMutation()
   const updateMutation = useUpdateLabMutation()
   const { data: runtimeTypes = [] } = useRuntimeTypesQuery()
+  const { data: categoriesData } = useCategoriesQuery('all', '')
+  const categories = categoriesData?.categories || []
 
   const form = useForm<LabFormInput, any, LabFormOutput>({
     resolver: zodResolver(formSchema),
     defaultValues: {
-      id: '', title: '', subtitle: '', semester: '', logoUrl: '',
-      category: '', credits: 100, durationMinutes: 60, complexity: 'Intermediate',
+      id: '', title: '', subtitle: '', logoUrl: '',
+      category: '', categoryId: null, baseTokenPrice: 100, complexity: 'Intermediate',
       runtimeType: 'ide', runtimePort: 8080, runtimePath: '/workspace',
       containerApiEnabled: false, containerApiPort: null,
       taskDefinition: '', description: '', status: 'active',
@@ -56,11 +68,10 @@ export function LabActionDialog({ currentRow, mode, open, onOpenChange }: LabAct
         id: currentRow.id,
         title: currentRow.title,
         subtitle: currentRow.subtitle || '',
-        semester: currentRow.semester || '',
         logoUrl: currentRow.logoUrl || '',
         category: currentRow.category || '',
-        credits: currentRow.credits || 0,
-        durationMinutes: currentRow.durationMinutes || 60,
+        categoryId: currentRow.categoryId ?? null,
+        baseTokenPrice: currentRow.baseTokenPrice ?? 100,
         complexity: currentRow.complexity || 'Intermediate',
         runtimeType: currentRow.runtimeType || 'ide',
         runtimePort: currentRow.runtimePort || null,
@@ -75,8 +86,8 @@ export function LabActionDialog({ currentRow, mode, open, onOpenChange }: LabAct
       })
     } else {
       form.reset({
-        id: '', title: '', subtitle: '', semester: '', logoUrl: '',
-        category: '', credits: 100, durationMinutes: 60, complexity: 'Intermediate',
+        id: '', title: '', subtitle: '', logoUrl: '',
+        category: '', categoryId: null, baseTokenPrice: 100, complexity: 'Intermediate',
         runtimeType: 'ide', runtimePort: 8080, runtimePath: '/workspace',
         containerApiEnabled: false, containerApiPort: null,
         taskDefinition: '', description: '', status: 'active',
@@ -88,7 +99,10 @@ export function LabActionDialog({ currentRow, mode, open, onOpenChange }: LabAct
   const onSubmit = async (values: LabFormOutput) => {
     try {
       if (isEdit && currentRow) {
-        await updateMutation.mutateAsync({ labId: currentRow.id, payload: values })
+        // The short description is saved by the Lab Details section; leaving it out here keeps
+        // the two saves independent (the backend keeps the stored description).
+        const { description: _description, ...configuration } = values
+        await updateMutation.mutateAsync({ labId: currentRow.id, payload: configuration })
       } else {
         await createMutation.mutateAsync(values)
       }
@@ -132,40 +146,86 @@ export function LabActionDialog({ currentRow, mode, open, onOpenChange }: LabAct
                 <Field label="Subtitle">
                   <input {...form.register('subtitle')} placeholder="Brief subtitle" className={inputCls()} />
                 </Field>
-                <Field label="Semester">
-                  <input {...form.register('semester')} placeholder="e.g. Semester 1" className={inputCls()} />
+                <Field label="Category">
+                  <Select
+                    value={form.watch('categoryId') != null ? String(form.watch('categoryId')) : '__none__'}
+                    onValueChange={(val) => {
+                      if (!val || val === '__none__') {
+                        form.setValue('categoryId', null, { shouldDirty: true })
+                        form.setValue('category', '', { shouldDirty: true })
+                      } else {
+                        const cat = categories.find((c) => String(c.categoryId) === val)
+                        form.setValue('categoryId', Number(val), { shouldDirty: true })
+                        form.setValue('category', cat?.categoryName || '', { shouldDirty: true })
+                      }
+                    }}
+                  >
+                    <SelectTrigger
+                      aria-label="Select Category"
+                      className={cn(
+                        inputCls(),
+                        'w-full h-[38px] justify-between font-normal text-foreground shadow-none data-[state=open]:ring-2 data-[state=open]:ring-primary/40 data-[state=open]:border-primary'
+                      )}
+                    >
+                      <SelectValue placeholder="Select category" />
+                    </SelectTrigger>
+                    <SelectContent
+                      position="popper"
+                      sideOffset={6}
+                      className="z-[70] rounded-xl border border-border bg-card text-card-foreground shadow-xl p-1 max-h-60"
+                    >
+                      <SelectItem
+                        value="__none__"
+                        className="rounded-lg text-sm py-2 px-2.5 cursor-pointer focus:bg-primary/10 focus:text-primary"
+                      >
+                        {categories.length === 0 ? 'Uncategorized (No categories yet)' : 'Uncategorized'}
+                      </SelectItem>
+                      {categories.map((c) => (
+                        <SelectItem
+                          key={c.categoryId}
+                          value={String(c.categoryId)}
+                          className="rounded-lg text-sm py-2 px-2.5 cursor-pointer focus:bg-primary/10 focus:text-primary"
+                        >
+                          <span className="flex items-center gap-2">
+                            <span>{c.categoryName}</span>
+                            {!c.isActive && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                                Inactive
+                              </span>
+                            )}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </Field>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <Field label="Logo URL">
                   <input {...form.register('logoUrl')} placeholder="https://..." className={inputCls()} />
                 </Field>
-                <Field label="Category">
-                  <input {...form.register('category')} placeholder="e.g. Data Science" className={inputCls()} />
-                </Field>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
                 <Field label="Complexity">
                   <input {...form.register('complexity')} placeholder="e.g. Beginner, Intermediate" className={inputCls()} />
                 </Field>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
                 <Field label="Display Order">
                   <input type="number" {...form.register('displayOrder', { valueAsNumber: true })} className={inputCls()} />
                 </Field>
               </div>
-              <Field label="Description">
-                <textarea {...form.register('description')} placeholder="Lab description..." rows={3}
-                  className={cn(inputCls(), 'resize-none')} />
-              </Field>
+              {!isEdit && (
+                <Field label="Short Description">
+                  <textarea {...form.register('description')} placeholder="Shown on the lab card. Detailed content and files can be added after the lab is created." rows={3}
+                    className={cn(inputCls(), 'resize-none')} />
+                </Field>
+              )}
             </section>
 
             <section className="space-y-4">
               <h3 className="text-sm font-semibold text-foreground border-b border-border pb-2">Environment & Billing</h3>
-              <div className="grid grid-cols-2 gap-4">
-                <Field label="Credit Cost">
-                  <input type="number" min={0} {...form.register('credits', { valueAsNumber: true })} className={inputCls()} />
-                </Field>
-                <Field label="Duration (Minutes)">
-                  <input type="number" min={15} step={15} {...form.register('durationMinutes', { valueAsNumber: true })} className={inputCls()} />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <Field label="Price for 60 Tokens (₹)" error={form.formState.errors.baseTokenPrice?.message}>
+                  <input type="number" min={0} step={1} placeholder="100" {...form.register('baseTokenPrice', { valueAsNumber: true })} className={inputCls()} />
                 </Field>
               </div>
               <div className="grid grid-cols-2 gap-4">
@@ -174,7 +234,7 @@ export function LabActionDialog({ currentRow, mode, open, onOpenChange }: LabAct
                     <option value="">Select Runtime</option>
                     {runtimeTypes.length > 0
                       ? runtimeTypes.map(rt => <option key={rt.value} value={rt.value}>{rt.label}</option>)
-                      : ['ide', 'terminal', 'jupyter'].map(v => (
+                      : ['ide', 'web', 'terminal', 'jupyter'].map(v => (
                         <option key={v} value={v}>{v.charAt(0).toUpperCase() + v.slice(1)}</option>
                       ))
                     }
@@ -183,8 +243,10 @@ export function LabActionDialog({ currentRow, mode, open, onOpenChange }: LabAct
                 <Field label="Port">
                   <input
                     type="number"
+                    placeholder="8080"
+                    className={inputCls()}
                     {...form.register("runtimePort", {
-                      setValueAs: (v) => (v === "" ? null : Number(v)),
+                      setValueAs: (v) => (v === "" || v == null ? null : Number(v)),
                     })}
                   />
                 </Field>
@@ -215,6 +277,13 @@ export function LabActionDialog({ currentRow, mode, open, onOpenChange }: LabAct
               </Field>
             </section>
           </form>
+
+          {/* Separate from the lab form: saved on its own, never changes price or runtime settings. */}
+          {isEdit && currentRow && (
+            <div className="mt-6">
+              <LabDetailsSection labId={currentRow.id} />
+            </div>
+          )}
         </div>
 
         <div className="p-6 border-t border-border flex items-center justify-end gap-3">

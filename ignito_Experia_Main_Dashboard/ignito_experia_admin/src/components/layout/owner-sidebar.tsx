@@ -1,7 +1,7 @@
 import { Link, useLocation } from '@tanstack/react-router'
 import {
   BarChart3, Building2, CreditCard,
-  FlaskConical, LayoutDashboard, LogOut, Receipt, Settings,
+  FlaskConical, FolderTree, LayoutDashboard, LogOut, Receipt, Settings,
   TrendingUp, User, ChevronsUpDown
 } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
@@ -36,8 +36,10 @@ const NAV_ITEMS = [
     items: [
       { icon: LayoutDashboard, label: 'Dashboard', to: '/' },
       { icon: Building2, label: 'Universities', to: '/universities' },
+      { icon: User, label: 'User Management', to: '/users' },
       { icon: FlaskConical, label: 'Lab Management', to: '/labs' },
-      { icon: CreditCard, label: 'Credit Management', to: '/credits' },
+      { icon: FolderTree, label: 'Lab Categories', to: '/lab-categories' },
+      { icon: CreditCard, label: 'Token Management', to: '/credits' },
       { icon: Receipt, label: 'Transactions', to: '/transactions' },
       { icon: TrendingUp, label: 'Revenue & Analytics', to: '/revenue' },
       { icon: BarChart3, label: 'Reports', to: '/reports' },
@@ -46,7 +48,6 @@ const NAV_ITEMS = [
   {
     group: 'Account',
     items: [
-      { icon: Settings, label: 'Settings', to: '/settings' },
       { icon: User, label: 'Profile', to: '/profile' },
     ],
   },
@@ -74,8 +75,8 @@ export function OwnerSidebar() {
     <Sidebar collapsible="icon" variant="inset">
       <SidebarHeader>
         <div className="flex items-center justify-center gap-2 px-2 py-4">
-          <img src="/images/logo.png" alt="ignitolearn" className="h-16 w-auto object-contain transition-all group-data-[collapsible=icon]:hidden" />
-          <img src="/images/favicon.png" alt="icon" className="h-8 w-8 object-contain hidden group-data-[collapsible=icon]:block" />
+          <img src="/images/logo.png" alt="Ignito Experia" className="h-16 w-auto object-contain transition-all group-data-[collapsible=icon]:hidden" />
+          <img src="/images/favicon.png" alt="Ignito Experia" className="h-8 w-8 object-contain hidden group-data-[collapsible=icon]:block" />
         </div>
       </SidebarHeader>
 

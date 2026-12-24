@@ -3,7 +3,7 @@ import pool from "../lib/mysql.js";
 class StudentProfileRepository {
   async findByUserId(userId) {
     const [rows] = await pool.query(
-      "SELECT * FROM Users WHERE UserId = ? AND Role = 'Student' AND IsDeleted = 0",
+      "SELECT * FROM Users WHERE UserId = ? AND Role = 'Student' AND COALESCE(Status, 'Active') <> 'Inactive'",
       [userId]
     );
     return rows[0] || null;
@@ -11,7 +11,7 @@ class StudentProfileRepository {
 
   async findByExternalStudentId(externalStudentId) {
     const [rows] = await pool.query(
-      "SELECT * FROM Users WHERE ExternalStudentId = ? AND Role = 'Student' AND IsDeleted = 0",
+      "SELECT * FROM Users WHERE ExternalStudentId = ? AND Role = 'Student' AND COALESCE(Status, 'Active') <> 'Inactive'",
       [externalStudentId]
     );
     return rows[0] || null;
@@ -21,43 +21,32 @@ class StudentProfileRepository {
     const {
       UserId,
       ExternalStudentId,
-      UniversityId,
-      FirstName,
-      LastName,
       Email,
-      Mobile,
-      DepartmentId,
-      ProgramId,
-      SemesterId,
-      Batch,
-      Section,
-      AuthenticationSource,
-      Status
+      PhoneNumber,
+      StudentDegreeAdmissionId,
+      StudentId,
+      AuthType = 'LMS',
+      CreatedFrom = 'LMS',
+      Status = 'Active'
     } = profileData;
 
     await connection.query(
       `UPDATE Users SET 
          ExternalStudentId = ?, 
-         UniversityId = ?, 
-         Mobile = ?, 
-         DepartmentId = ?, 
-         ProgramId = ?, 
-         SemesterId = ?, 
-         Batch = ?, 
-         Section = ?, 
-         AuthenticationSource = ?, 
+         StudentDegreeAdmissionId = COALESCE(StudentDegreeAdmissionId, ?),
+         StudentId = COALESCE(StudentId, ?),
+         PhoneNumber = COALESCE(PhoneNumber, ?),
+         AuthType = COALESCE(AuthType, ?),
+         CreatedFrom = COALESCE(CreatedFrom, ?),
          Status = ?
        WHERE UserId = ?`,
       [
         ExternalStudentId,
-        UniversityId,
-        Mobile,
-        DepartmentId,
-        ProgramId,
-        SemesterId,
-        Batch,
-        Section,
-        AuthenticationSource,
+        StudentDegreeAdmissionId || null,
+        StudentId || null,
+        PhoneNumber || null,
+        AuthType,
+        CreatedFrom,
         Status,
         UserId
       ]
@@ -67,8 +56,8 @@ class StudentProfileRepository {
   }
 
   async findAndCountAll(filters, pagination, sort) {
-    let query = "SELECT * FROM Users WHERE Role = 'Student' AND IsDeleted = 0";
-    let countQuery = "SELECT COUNT(*) as total FROM Users WHERE Role = 'Student' AND IsDeleted = 0";
+    let query = "SELECT * FROM Users WHERE Role = 'Student' AND COALESCE(Status, 'Active') <> 'Inactive'";
+    let countQuery = "SELECT COUNT(*) as total FROM Users WHERE Role = 'Student' AND COALESCE(Status, 'Active') <> 'Inactive'";
     const values = [];
 
     // Filters
@@ -77,30 +66,16 @@ class StudentProfileRepository {
       countQuery += " AND Status = ?";
       values.push(filters.status);
     }
-    if (filters.source) {
-      query += " AND AuthenticationSource = ?";
-      countQuery += " AND AuthenticationSource = ?";
-      values.push(filters.source);
+    if (filters.source || filters.authType) {
+      query += " AND (AuthType = ? OR CreatedFrom = ?)";
+      countQuery += " AND (AuthType = ? OR CreatedFrom = ?)";
+      const src = filters.source || filters.authType;
+      values.push(src, src);
     }
-    if (filters.universityId) {
-      query += " AND UniversityId = ?";
-      countQuery += " AND UniversityId = ?";
-      values.push(filters.universityId);
-    }
-    if (filters.departmentId) {
-      query += " AND DepartmentId = ?";
-      countQuery += " AND DepartmentId = ?";
-      values.push(filters.departmentId);
-    }
-    if (filters.semesterId) {
-      query += " AND SemesterId = ?";
-      countQuery += " AND SemesterId = ?";
-      values.push(filters.semesterId);
-    }
-    if (filters.programId) {
-      query += " AND ProgramId = ?";
-      countQuery += " AND ProgramId = ?";
-      values.push(filters.programId);
+    if (filters.tenantId) {
+      query += " AND TenantId = ?";
+      countQuery += " AND TenantId = ?";
+      values.push(filters.tenantId);
     }
     if (filters.search) {
       query += " AND (FullName LIKE ? OR Email LIKE ? OR ExternalStudentId LIKE ?)";
@@ -110,7 +85,7 @@ class StudentProfileRepository {
     }
 
     // Sort
-    const validSortFields = ['FullName', 'Email', 'CreatedAt', 'LastLoginAt', 'Status'];
+    const validSortFields = ['FullName', 'Email', 'CreatedAt', 'Status'];
     const sortBy = validSortFields.includes(sort.sortBy) ? sort.sortBy : 'CreatedAt';
     const sortOrder = sort.sortOrder?.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
     query += ` ORDER BY ${sortBy} ${sortOrder}`;
@@ -136,7 +111,7 @@ class StudentProfileRepository {
       StudentProfileId: r.UserId,
       FirstName: r.FullName ? r.FullName.split(" ")[0] : "",
       LastName: r.FullName ? r.FullName.split(" ").slice(1).join(" ") : "",
-      LastLogin: r.LastLoginAt
+      LastLogin: null
     }));
 
     return {
@@ -150,7 +125,7 @@ class StudentProfileRepository {
 
   async findById(profileId, connection = pool) {
     const [rows] = await connection.query(
-      "SELECT * FROM Users WHERE UserId = ? AND IsDeleted = 0",
+      "SELECT * FROM Users WHERE UserId = ? AND COALESCE(Status, 'Active') <> 'Inactive'",
       [profileId]
     );
     if (!rows[0]) return null;
@@ -162,7 +137,7 @@ class StudentProfileRepository {
       StudentProfileId: r.UserId,
       FirstName: r.FullName ? r.FullName.split(" ")[0] : "",
       LastName: r.FullName ? r.FullName.split(" ").slice(1).join(" ") : "",
-      LastLogin: r.LastLoginAt
+      LastLogin: null
     };
   }
 
@@ -172,10 +147,20 @@ class StudentProfileRepository {
 
     // Map field names from StudentProfile schema to Users schema if needed
     const fieldMapping = {
-      LastLogin: 'LastLoginAt',
-      FirstName: null, // full name is updated instead
+      StudentCode: 'ExternalStudentId',
+      UserId: null,
+      TenantId: null,
+      ProfileSource: null,
+      LastLmsSyncAt: null,
+      FirstName: null,
       LastName: null
     };
+
+    const validUserColumns = new Set([
+      'FullName', 'Email', 'PhoneNumber', 'ProfileImage', 'StudentDegreeAdmissionId',
+      'ExternalStudentId', 'StudentId',
+      'Status', 'CreatedFrom', 'AuthType', 'TenantId'
+    ]);
 
     let fullNameUpdates = { firstName: '', lastName: '' };
     const [existing] = await connection.query("SELECT FullName FROM Users WHERE UserId = ?", [profileId]);
@@ -196,7 +181,7 @@ class StudentProfileRepository {
       }
 
       const dbKey = fieldMapping[key] !== undefined ? fieldMapping[key] : key;
-      if (dbKey === null) continue;
+      if (!dbKey || !validUserColumns.has(dbKey)) continue;
 
       fields.push(`${dbKey} = ?`);
       values.push(value);
@@ -218,7 +203,7 @@ class StudentProfileRepository {
 
   async updateLastLogin(profileId, connection = pool) {
     await connection.query(
-      "UPDATE Users SET LastLoginAt = NOW() WHERE UserId = ?",
+      "UPDATE Users SET UpdatedAt = NOW() WHERE UserId = ?",
       [profileId]
     );
   }

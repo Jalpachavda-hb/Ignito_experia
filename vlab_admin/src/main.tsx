@@ -1,4 +1,4 @@
-import { StrictMode } from 'react'
+
 import ReactDOM from 'react-dom/client'
 import { AxiosError } from 'axios'
 import {
@@ -9,6 +9,7 @@ import {
 import { RouterProvider, createRouter } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
+import { registerLogoutCleanup } from '@/lib/client-session-cleanup'
 import { handleServerError } from '@/lib/handle-server-error'
 import { DirectionProvider } from './context/direction-provider'
 import { FontProvider } from './context/font-provider'
@@ -54,7 +55,7 @@ const queryClient = new QueryClient({
         if (error.response?.status === 401) {
           toast.error('Session expired!')
           useAuthStore.getState().auth.reset()
-          const redirect = `${router.history.location.href}`
+          const redirect = `${router.history.location.pathname}`
           router.navigate({ to: '/sign-in', search: { redirect } })
         }
         if (error.response?.status === 500) {
@@ -72,12 +73,42 @@ const queryClient = new QueryClient({
   }),
 })
 
+// Sign-out / account switch: no cached query of the previous account may be shown to the next.
+registerLogoutCleanup(() => queryClient.clear())
+
+// Auto-recover from deployment chunk hash mismatches (stale cache)
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', () => {
+    const lastReload = Number(sessionStorage.getItem('vite_preload_reload') || 0)
+    const now = Date.now()
+    if (now - lastReload > 8000) {
+      sessionStorage.setItem('vite_preload_reload', String(now))
+      window.location.reload()
+    }
+  })
+}
+
+function GlobalPending() {
+  return (
+    <div className="flex h-screen w-full items-center justify-center bg-background">
+      <div className="flex flex-col items-center gap-3">
+        <div className="h-9 w-9 animate-spin rounded-full border-4 border-red-500/20 border-t-red-600" />
+        <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+          Loading...
+        </span>
+      </div>
+    </div>
+  )
+}
+
 // Create a new router instance
 const router = createRouter({
   routeTree,
   context: { queryClient },
   defaultPreload: 'intent',
   defaultPreloadStaleTime: 0,
+  defaultPendingComponent: GlobalPending,
+  defaultPendingMs: 150,
 })
 
 // Register the router instance for type safety
@@ -92,16 +123,16 @@ const rootElement = document.getElementById('root')!
 if (!rootElement.innerHTML) {
   const root = ReactDOM.createRoot(rootElement)
   root.render(
-    <StrictMode>
-      <QueryClientProvider client={queryClient}>
-        <ThemeProvider>
-          <FontProvider>
-            <DirectionProvider>
-              <RouterProvider router={router} />
-            </DirectionProvider>
-          </FontProvider>
-        </ThemeProvider>
-      </QueryClientProvider>
-    </StrictMode>
+
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider>
+        <FontProvider>
+          <DirectionProvider>
+            <RouterProvider router={router} />
+          </DirectionProvider>
+        </FontProvider>
+      </ThemeProvider>
+    </QueryClientProvider>
+
   )
 }
