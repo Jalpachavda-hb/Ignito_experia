@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { Header } from '@/components/layout/header';
 import { Main } from '@/components/layout/main';
 import { useLabStore } from '@/stores/labStore';
@@ -27,6 +27,7 @@ import { getSemesterCourseListByProgrammeId, getSemesterLabs, getStudentPurchase
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
 import { isDirectStudent } from '@/lib/student-kind';
+import { getVirtualLabRoute } from '@/lib/virtual-labs';
 import { fetchStudentLabAccess } from '@/Utils/GetApiHandler';
 
 function matchLabForCourse<T extends { id?: any; labId?: any; title?: any; name?: any }>(
@@ -114,10 +115,14 @@ interface LabAccessEntry {
   labCode: string;
   dbId?: number | string;
   status?: string;
+  /** FREE: the Owner made this lab free, no tokens needed (decided by the backend). */
+  labAccessType?: 'FREE' | 'PAID';
+  isFree?: boolean;
   access?: {
     accessSource?: string;
     viaUniversity?: boolean;
     viaPurchase?: boolean;
+    isFree?: boolean;
     practicalCredit?: number | null;
     remainingTokens?: number;
     hasTokens?: boolean;
@@ -133,6 +138,8 @@ const ACCESS_LABELS: Record<string, string> = {
   purchased: 'Purchased',
   both: 'University + Purchased',
   granted: 'Granted',
+  // Free-only labs carry the FREE badge instead of a University/Personal label.
+  free: '',
 };
 
 export default function MyLabs() {
@@ -762,12 +769,17 @@ export default function MyLabs() {
           return { ...labItem, accessType: 'catalogue', accessLabel: '', isPurchased: false, isUniversity: false, remainingTokens: 0, availableTokens: 0, tokens: 0 };
         }
         const a = entry.access || {};
+        const isFree = Boolean(entry.isFree || a.isFree);
         // University lab with no wallet yet: its course credit is added on first start.
-        const shownTokens = a.hasTokens ? Number(a.remainingTokens || 0) : (a.canLaunch ? Number(a.practicalCredit || 0) : 0);
+        // FREE labs show no token figures at all (nothing is ever deducted for them).
+        const shownTokens = isFree ? 0 : (a.hasTokens ? Number(a.remainingTokens || 0) : (a.canLaunch ? Number(a.practicalCredit || 0) : 0));
         return {
           ...labItem,
+          isFree,
+          labAccessType: isFree ? 'FREE' : 'PAID',
           accessSource: a.accessSource,
-          accessType: a.viaUniversity ? 'university' : 'personal',
+          // A lab that is only free (not assigned or purchased) gets no University/Personal label.
+          accessType: a.viaUniversity ? 'university' : (a.accessSource === 'free' ? 'free' : 'personal'),
           accessLabel: ACCESS_LABELS[a.accessSource ?? ''] || '',
           isUniversity: Boolean(a.viaUniversity),
           isPurchased: Boolean(a.viaPurchase) || a.accessSource === 'granted',
@@ -1053,7 +1065,9 @@ export default function MyLabs() {
         lab.isPurchased ||
         lab.accessType === 'personal' ||
         lab.isUniversity ||
-        lab.accessType === 'university'
+        lab.accessType === 'university' ||
+        // FREE labs need no purchase record to appear in My Labs.
+        lab.isFree
       );
 
       if (isEligiblePurchased || hasTokensAvailable || isRunningSession) {
@@ -1089,6 +1103,7 @@ export default function MyLabs() {
     const lab = displayLabs.find(l => getLabId(l) === labId) || labs.find(l => getLabId(l) === labId);
     if (!lab) return;
 
+    const virtualRoute = getVirtualLabRoute(lab);
     clearStartError();
 
     const isAdmin = user.role?.includes('Super Admin') || user.role?.includes('Tenant Admin');
@@ -1097,7 +1112,10 @@ export default function MyLabs() {
 
     const remainingTokens = Number((lab as any)?.remainingTokens ?? (lab as any)?.availableTokens ?? (lab as any)?.tokens ?? 0);
 
-    const canStartLab = isAdmin || remainingTokens > 0;
+    // FREE labs start without tokens. This only decides whether to ask for a purchase; the backend
+    // re-checks FREE/PAID from the database and refuses a PAID lab without tokens.
+    const isFreeLab = Boolean(lab?.isFree);
+    const canStartLab = isAdmin || isFreeLab || remainingTokens > 0;
 
     if (!canStartLab) {
       setSelectedTokenLabId(labId);
@@ -1145,7 +1163,11 @@ export default function MyLabs() {
 
     const session = await startLab(labId, 1, undefined, academicCtx, effectiveTokens);
     if (session?.sessionId) {
-      navigate({ to: `/admin/compute/rdp`, search: { labId, sessionId: session.sessionId } });
+      if (virtualRoute) {
+        navigate({ to: virtualRoute as any, search: { labId, sessionId: session.sessionId } as any });
+      } else {
+        navigate({ to: `/admin/compute/rdp`, search: { labId, sessionId: session.sessionId } });
+      }
     }
   };
 
@@ -1159,7 +1181,7 @@ export default function MyLabs() {
     const isAdmin = Boolean(user?.role?.includes('Super Admin') || user?.role?.includes('Tenant Admin'));
     const remainingTokens = Number((lab as any)?.remainingTokens ?? (lab as any)?.availableTokens ?? (lab as any)?.tokens ?? 0);
 
-    if (!isAdmin && remainingTokens <= 0) {
+    if (!isAdmin && !lab?.isFree && remainingTokens <= 0) {
       toast.error('No tokens available for this lab. Please purchase tokens to start.');
       handlePurchaseTokens(labId);
       return;
@@ -1180,6 +1202,21 @@ export default function MyLabs() {
       navigate({ to: `/admin/compute/rdp`, search: { labId, sessionId: session.sessionId } });
     }
   };
+
+  // Lab Catalogue "Start Lab" on a FREE lab opens My Labs with ?startLab=<labId>. Start it once,
+  // after the backend access list has confirmed the lab is free (a PAID lab is only shown).
+  const startLabQuery = String((searchParams as { startLab?: string }).startLab || '');
+  const autoStartedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!startLabQuery || autoStartedRef.current === startLabQuery || !accessLabs || !user) return;
+    autoStartedRef.current = startLabQuery;
+    const lab = displayLabs.find((l) => labKey(getLabId(l)) === labKey(startLabQuery));
+    navigate({ to: '/student/my-labs', search: {} as never, replace: true });
+    // One-off start requested by the catalogue (guarded by autoStartedRef), not derived state.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (lab?.isFree) handleStartLab(getLabId(lab));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startLabQuery, accessLabs, displayLabs, user]);
 
   const handleStopLabConfirm = async () => {
     if (!pendingStop) return;
@@ -1214,8 +1251,14 @@ export default function MyLabs() {
     if (activeSession) {
       const targetSessionId = activeSession.sessionId || (activeSession as any).SessionId;
       const targetLabId = activeSession.labId || labId;
+      const targetLab = displayLabs.find(l => getLabId(l) === targetLabId) || labs.find(l => getLabId(l) === targetLabId);
+      const virtualRoute = getVirtualLabRoute(targetLab || { id: targetLabId });
       if (targetSessionId) {
-        navigate({ to: `/admin/compute/rdp`, search: { labId: targetLabId, sessionId: targetSessionId } });
+        if (virtualRoute) {
+          navigate({ to: virtualRoute as any, search: { labId: targetLabId, sessionId: targetSessionId } as any });
+        } else {
+          navigate({ to: `/admin/compute/rdp`, search: { labId: targetLabId, sessionId: targetSessionId } });
+        }
       }
     } else {
       console.log('No active session found locally to resume.');

@@ -6,13 +6,37 @@ import notificationService from "./NotificationService.js";
 import runtimeStopService from "./RuntimeStopService.js";
 import labSessionRepository from "../repositories/LabSessionRepository.js";
 import { END_REASONS } from "../lib/sessionEndReason.js";
-import { invalidateStudentLabAccess } from "./StudentLabAccessService.js";
+import { invalidateStudentLabAccess, loadLabCatalog, findCatalogLab } from "./StudentLabAccessService.js";
+import { isFreeAccessType } from "../lib/labAccessType.js";
 
 // Token exhaustion is the reason the lab page shows ("your tokens have expired"). Best effort.
 const markTokensExhausted = (sessionId) =>
   Promise.resolve(labSessionRepository.setEndReason?.(sessionId, END_REASONS.TOKENS_EXHAUSTED)).catch(() => false);
 
+/**
+ * True when the session belongs to a FREE lab and must never be charged. The access type stored
+ * on the session when it started wins (lab_sessions.AccessType). Sessions without one (started
+ * before the column existed) follow the lab's current owner setting. Any lookup error counts as
+ * PAID, i.e. the existing billing.
+ */
+export async function isFreeLabSession(session, db = pool) {
+  if (!session?.SessionId) return false;
+  const stored = await Promise.resolve(labSessionRepository.getAccessType?.(session.SessionId, db)).catch(() => null);
+  if (stored) return stored === "FREE";
+  try {
+    const lab = findCatalogLab(await loadLabCatalog(), session.LabId);
+    return isFreeAccessType(lab?.AccessType);
+  } catch (_) {
+    return false;
+  }
+}
+
 class UsageBillingService {
+  /** See isFreeLabSession(). */
+  async isFreeLabSession(session, db = pool) {
+    return isFreeLabSession(session, db);
+  }
+
   async billSession(sessionId) {
     const connection = await pool.getConnection();
     await connection.beginTransaction();
@@ -75,6 +99,24 @@ class UsageBillingService {
         }
       }
       const isStillWithinAllocatedTime = Boolean(expiresMs > Date.now());
+
+      // FREE lab: no wallet is read or charged. The session runs for its allocated time and is then
+      // stopped like a session without a wallet (no token notifications: no tokens are involved).
+      if (await isFreeLabSession(session, connection)) {
+        if (isStillWithinAllocatedTime) {
+          await connection.commit();
+          connection.release();
+          return { billed: true, chargedTokens: 0, reason: "Free lab session" };
+        }
+        await connection.query(
+          `UPDATE lab_sessions SET Status = 'STOPPING', EndedAt = CURRENT_TIMESTAMP, UpdatedAt = CURRENT_TIMESTAMP WHERE SessionId = ?`,
+          [sessionId]
+        );
+        await connection.commit();
+        connection.release();
+        runtimeStopService.stopSessionContainers(sessionId).catch(e => console.error(e));
+        return { billed: true, chargedTokens: 0, status: 'STOPPING', reason: "Free lab session time ended" };
+      }
 
       // 2. Lock Lab Wallet (StudentId + TenantId + LabId)
       const wallet = await studentLabTokenWalletRepository.getWalletForUpdate(
@@ -328,6 +370,17 @@ class UsageBillingService {
         await connection.commit();
         connection.release();
         return { finalized: true, chargedTokens: 0, reason: "Admin user session bypass" };
+      }
+
+      // FREE lab: nothing to charge, the wallet is left untouched.
+      if (await isFreeLabSession(session, connection)) {
+        await connection.query(
+          `UPDATE lab_sessions SET Status = 'STOPPING', EndedAt = CURRENT_TIMESTAMP, UpdatedAt = CURRENT_TIMESTAMP WHERE SessionId = ?`,
+          [sessionId]
+        );
+        await connection.commit();
+        connection.release();
+        return { finalized: true, chargedTokens: 0, totalTokensCharged: 0, reason: "Free lab session" };
       }
 
       const wallet = await studentLabTokenWalletRepository.getWalletForUpdate(

@@ -7,6 +7,7 @@ import {
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Search } from 'lucide-react'
 import { type Lab } from '../data/schema'
 import { LabsRowActions } from './labs-row-actions'
+import { LabAccessBadge } from './lab-access-badge'
 import { useUpdateLabStatusMutation } from '../data/api'
 import { cn } from '@/lib/utils'
 
@@ -75,13 +76,21 @@ export function LabsTable({ data }: LabsTableProps) {
       ),
     },
     {
+      accessorKey: 'accessType',
+      header: 'Access',
+      cell: ({ row }) => <LabAccessBadge accessType={row.original.accessType} />,
+    },
+    {
       accessorKey: 'baseTokenPrice',
       header: 'Price (60 Tokens)',
-      cell: ({ row }) => (
-        <span className="font-mono font-semibold text-sm text-emerald-600 dark:text-emerald-400">
-          ₹{row.original.baseTokenPrice ?? 100}
-        </span>
-      ),
+      cell: ({ row }) =>
+        row.original.accessType === 'FREE' ? (
+          <span className="text-sm text-muted-foreground" title="Free lab: token pricing does not apply">—</span>
+        ) : (
+          <span className="font-mono font-semibold text-sm text-emerald-600 dark:text-emerald-400">
+            ₹{row.original.baseTokenPrice ?? 100}
+          </span>
+        ),
     },
     {
       accessorKey: 'status',

@@ -13,6 +13,9 @@ const mapDbLabToApi = (dbLab) => {
     logoUrl: dbLab.Logo,
     baseTokenPrice: dbLab.BaseTokenPrice != null ? Number(dbLab.BaseTokenPrice) : 100,
     pricePer60Tokens: dbLab.BaseTokenPrice != null ? Number(dbLab.BaseTokenPrice) : 100,
+    // FREE: students start the lab without tokens. Anything else (incl. a missing column) is PAID.
+    accessType: String(dbLab.AccessType || "").toUpperCase() === "FREE" ? "FREE" : "PAID",
+    isFree: String(dbLab.AccessType || "").toUpperCase() === "FREE",
     complexity: dbLab.Complexity,
     category: (hasCategory ? dbLab.JoinedCategoryName : dbLab.Category) || null,
     categoryId: hasCategory ? Number(dbLab.CategoryId) : (dbLab.CategoryId != null ? Number(dbLab.CategoryId) : null),

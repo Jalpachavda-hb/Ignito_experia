@@ -1,0 +1,46 @@
+/* The laboratory is always light: white surfaces with blue accents, whatever the portal theme. */
+.chem {
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #14202e;
+  --card: #ffffff;
+  --card-foreground: #14202e;
+  --popover: #ffffff;
+  --popover-foreground: #14202e;
+  --primary: #1b5fbe;
+  --primary-foreground: #ffffff;
+  --secondary: #eef3f9;
+  --secondary-foreground: #14202e;
+  --muted: #f3f6fa;
+  --muted-foreground: #55647a;
+  --accent: #e6effb;
+  --accent-foreground: #123f80;
+  --destructive: #c03232;
+  --border: #d9e1ea;
+  --input: #c8d3df;
+  --ring: #1b5fbe;
+  background: var(--background);
+  color: var(--foreground);
+}
+.chem-shell { height: 100svh; display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); }
+.chem-table { display: grid; grid-template-columns: repeat(18, minmax(46px, 1fr)); gap: 3px; min-width: 900px; }
+.chem-element { aspect-ratio: 1 / 1.08; border-radius: 6px; padding: 3px 5px; text-align: left; line-height: 1.1; color: #14202e; background: color-mix(in srgb, var(--cat) 42%, white); border: 1px solid color-mix(in srgb, var(--cat) 75%, #55647a); }
+.chem-element:hover, .chem-element:focus-visible, .chem-element[aria-pressed='true'] { outline: 2px solid var(--primary); outline-offset: 1px; }
+.chem-element[data-dim='true'] { opacity: 0.18; }
+.chem-canvas { touch-action: none; background: linear-gradient(#f7fafd, #e7eef6); }
+.chem-tag { pointer-events: none; white-space: nowrap; font-size: 11px; line-height: 1.25; padding: 2px 6px; border-radius: 5px; background: rgb(255 255 255 / 0.9); border: 1px solid #c8d3df; color: #14202e; text-align: center; }
+.chem-tag[data-on='true'] { border-color: #1b5fbe; box-shadow: 0 0 0 1px #1b5fbe; }
+
+@media (prefers-reduced-motion: reduce) {
+  .chem * { transition: none !important; }
+}
+/* Printing a report: everything around it is removed and its scrolling parents grow to full length.
+   Pages without a report print as before. */
+@media print {
+  body:has(.chem-print) *:not(:has(.chem-print), .chem-print, .chem-print *) { display: none !important; }
+  html:has(.chem-print), html:has(.chem-print) *:has(.chem-print) { display: block !important; position: static !important; height: auto !important; min-height: 0 !important; max-height: none !important; max-width: none !important; width: auto !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; transform: none !important; background: #fff !important; }
+  .chem-print { border: 0 !important; padding: 0 !important; }
+  .chem-print tr, .chem-print figure, .chem-print li { break-inside: avoid; }
+  .chem-print h2, .chem-print h3 { break-after: avoid; }
+  .chem-print .chem-noprint { display: none !important; }
+}
