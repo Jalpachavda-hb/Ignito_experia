@@ -34,6 +34,9 @@ import {
   publicCategoriesListHandler,
 } from "./handlers/labCategories.js";
 import { runtimeTypesListHandler } from "./handlers/runtimeTypes.js";
+import { chemistryAdminHandler } from "./handlers/chemistry.js";
+import { physicsAdminHandler } from "./handlers/physics.js";
+import { scienceAdminHandler } from "./handlers/science.js";
 import {
   universitiesListHandler,
   universitiesCreateHandler,
@@ -119,6 +122,15 @@ export function setupRoutes(app, apiPrefix) {
   router.post("/admin/categories/:categoryId/labs", authMiddleware, requireOwner, adminAssignCategoryLabsHandler);
   router.put("/admin/categories/:categoryId/labs", authMiddleware, requireOwner, adminAssignCategoryLabsHandler);
   router.delete("/admin/categories/:categoryId/labs/:labId", authMiddleware, requireOwner, adminRemoveCategoryLabHandler);
+
+  // ── Chemistry Virtual Laboratory (records live in the student backend) ──
+  router.all("/admin/chemistry/*", authMiddleware, requireOwner, chemistryAdminHandler);
+
+  // ── Physics Virtual Laboratory (records live in the student backend) ──
+  router.all("/admin/physics/*", authMiddleware, requireOwner, physicsAdminHandler);
+
+  // ── 3D Science Lab simulations: availability and descriptions (stored in the student backend) ──
+  router.all("/admin/science/*", authMiddleware, requireOwner, scienceAdminHandler);
 
   // Public active categories & labs (for university catalog browsing — no auth required)
   router.get("/categories", publicCategoriesListHandler);

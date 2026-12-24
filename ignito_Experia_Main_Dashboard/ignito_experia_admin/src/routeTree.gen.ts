@@ -16,12 +16,15 @@ import { Route as AuthenticatedUsersRouteImport } from './routes/_authenticated.
 import { Route as AuthenticatedUniversitiesRouteImport } from './routes/_authenticated.universities'
 import { Route as AuthenticatedTransactionsRouteImport } from './routes/_authenticated.transactions'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated.settings'
+import { Route as AuthenticatedScienceLabRouteImport } from './routes/_authenticated.science-lab'
 import { Route as AuthenticatedRevenueRouteImport } from './routes/_authenticated.revenue'
 import { Route as AuthenticatedReportsRouteImport } from './routes/_authenticated.reports'
 import { Route as AuthenticatedProfileRouteImport } from './routes/_authenticated.profile'
+import { Route as AuthenticatedPhysicsRouteImport } from './routes/_authenticated.physics'
 import { Route as AuthenticatedLabsRouteImport } from './routes/_authenticated.labs'
 import { Route as AuthenticatedLabCategoriesRouteImport } from './routes/_authenticated.lab-categories'
 import { Route as AuthenticatedCreditsRouteImport } from './routes/_authenticated.credits'
+import { Route as AuthenticatedChemistryRouteImport } from './routes/_authenticated.chemistry'
 
 const SignInRoute = SignInRouteImport.update({
   id: '/sign-in',
@@ -59,6 +62,11 @@ const AuthenticatedSettingsRoute = AuthenticatedSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
+const AuthenticatedScienceLabRoute = AuthenticatedScienceLabRouteImport.update({
+  id: '/science-lab',
+  path: '/science-lab',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
 const AuthenticatedRevenueRoute = AuthenticatedRevenueRouteImport.update({
   id: '/revenue',
   path: '/revenue',
@@ -72,6 +80,11 @@ const AuthenticatedReportsRoute = AuthenticatedReportsRouteImport.update({
 const AuthenticatedProfileRoute = AuthenticatedProfileRouteImport.update({
   id: '/profile',
   path: '/profile',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
+const AuthenticatedPhysicsRoute = AuthenticatedPhysicsRouteImport.update({
+  id: '/physics',
+  path: '/physics',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
 const AuthenticatedLabsRoute = AuthenticatedLabsRouteImport.update({
@@ -90,16 +103,24 @@ const AuthenticatedCreditsRoute = AuthenticatedCreditsRouteImport.update({
   path: '/credits',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
+const AuthenticatedChemistryRoute = AuthenticatedChemistryRouteImport.update({
+  id: '/chemistry',
+  path: '/chemistry',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedIndexRoute
   '/sign-in': typeof SignInRoute
+  '/chemistry': typeof AuthenticatedChemistryRoute
   '/credits': typeof AuthenticatedCreditsRoute
   '/lab-categories': typeof AuthenticatedLabCategoriesRoute
   '/labs': typeof AuthenticatedLabsRoute
+  '/physics': typeof AuthenticatedPhysicsRoute
   '/profile': typeof AuthenticatedProfileRoute
   '/reports': typeof AuthenticatedReportsRoute
   '/revenue': typeof AuthenticatedRevenueRoute
+  '/science-lab': typeof AuthenticatedScienceLabRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/transactions': typeof AuthenticatedTransactionsRoute
   '/universities': typeof AuthenticatedUniversitiesRoute
@@ -107,12 +128,15 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/sign-in': typeof SignInRoute
+  '/chemistry': typeof AuthenticatedChemistryRoute
   '/credits': typeof AuthenticatedCreditsRoute
   '/lab-categories': typeof AuthenticatedLabCategoriesRoute
   '/labs': typeof AuthenticatedLabsRoute
+  '/physics': typeof AuthenticatedPhysicsRoute
   '/profile': typeof AuthenticatedProfileRoute
   '/reports': typeof AuthenticatedReportsRoute
   '/revenue': typeof AuthenticatedRevenueRoute
+  '/science-lab': typeof AuthenticatedScienceLabRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/transactions': typeof AuthenticatedTransactionsRoute
   '/universities': typeof AuthenticatedUniversitiesRoute
@@ -123,12 +147,15 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_authenticated': typeof AuthenticatedRouteWithChildren
   '/sign-in': typeof SignInRoute
+  '/_authenticated/chemistry': typeof AuthenticatedChemistryRoute
   '/_authenticated/credits': typeof AuthenticatedCreditsRoute
   '/_authenticated/lab-categories': typeof AuthenticatedLabCategoriesRoute
   '/_authenticated/labs': typeof AuthenticatedLabsRoute
+  '/_authenticated/physics': typeof AuthenticatedPhysicsRoute
   '/_authenticated/profile': typeof AuthenticatedProfileRoute
   '/_authenticated/reports': typeof AuthenticatedReportsRoute
   '/_authenticated/revenue': typeof AuthenticatedRevenueRoute
+  '/_authenticated/science-lab': typeof AuthenticatedScienceLabRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/_authenticated/transactions': typeof AuthenticatedTransactionsRoute
   '/_authenticated/universities': typeof AuthenticatedUniversitiesRoute
@@ -140,12 +167,15 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/sign-in'
+    | '/chemistry'
     | '/credits'
     | '/lab-categories'
     | '/labs'
+    | '/physics'
     | '/profile'
     | '/reports'
     | '/revenue'
+    | '/science-lab'
     | '/settings'
     | '/transactions'
     | '/universities'
@@ -153,12 +183,15 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/sign-in'
+    | '/chemistry'
     | '/credits'
     | '/lab-categories'
     | '/labs'
+    | '/physics'
     | '/profile'
     | '/reports'
     | '/revenue'
+    | '/science-lab'
     | '/settings'
     | '/transactions'
     | '/universities'
@@ -168,12 +201,15 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_authenticated'
     | '/sign-in'
+    | '/_authenticated/chemistry'
     | '/_authenticated/credits'
     | '/_authenticated/lab-categories'
     | '/_authenticated/labs'
+    | '/_authenticated/physics'
     | '/_authenticated/profile'
     | '/_authenticated/reports'
     | '/_authenticated/revenue'
+    | '/_authenticated/science-lab'
     | '/_authenticated/settings'
     | '/_authenticated/transactions'
     | '/_authenticated/universities'
@@ -237,6 +273,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
+    '/_authenticated/science-lab': {
+      id: '/_authenticated/science-lab'
+      path: '/science-lab'
+      fullPath: '/science-lab'
+      preLoaderRoute: typeof AuthenticatedScienceLabRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
     '/_authenticated/revenue': {
       id: '/_authenticated/revenue'
       path: '/revenue'
@@ -256,6 +299,13 @@ declare module '@tanstack/react-router' {
       path: '/profile'
       fullPath: '/profile'
       preLoaderRoute: typeof AuthenticatedProfileRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/physics': {
+      id: '/_authenticated/physics'
+      path: '/physics'
+      fullPath: '/physics'
+      preLoaderRoute: typeof AuthenticatedPhysicsRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/labs': {
@@ -279,16 +329,26 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedCreditsRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
+    '/_authenticated/chemistry': {
+      id: '/_authenticated/chemistry'
+      path: '/chemistry'
+      fullPath: '/chemistry'
+      preLoaderRoute: typeof AuthenticatedChemistryRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
   }
 }
 
 interface AuthenticatedRouteChildren {
+  AuthenticatedChemistryRoute: typeof AuthenticatedChemistryRoute
   AuthenticatedCreditsRoute: typeof AuthenticatedCreditsRoute
   AuthenticatedLabCategoriesRoute: typeof AuthenticatedLabCategoriesRoute
   AuthenticatedLabsRoute: typeof AuthenticatedLabsRoute
+  AuthenticatedPhysicsRoute: typeof AuthenticatedPhysicsRoute
   AuthenticatedProfileRoute: typeof AuthenticatedProfileRoute
   AuthenticatedReportsRoute: typeof AuthenticatedReportsRoute
   AuthenticatedRevenueRoute: typeof AuthenticatedRevenueRoute
+  AuthenticatedScienceLabRoute: typeof AuthenticatedScienceLabRoute
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
   AuthenticatedTransactionsRoute: typeof AuthenticatedTransactionsRoute
   AuthenticatedUniversitiesRoute: typeof AuthenticatedUniversitiesRoute
@@ -297,12 +357,15 @@ interface AuthenticatedRouteChildren {
 }
 
 const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
+  AuthenticatedChemistryRoute: AuthenticatedChemistryRoute,
   AuthenticatedCreditsRoute: AuthenticatedCreditsRoute,
   AuthenticatedLabCategoriesRoute: AuthenticatedLabCategoriesRoute,
   AuthenticatedLabsRoute: AuthenticatedLabsRoute,
+  AuthenticatedPhysicsRoute: AuthenticatedPhysicsRoute,
   AuthenticatedProfileRoute: AuthenticatedProfileRoute,
   AuthenticatedReportsRoute: AuthenticatedReportsRoute,
   AuthenticatedRevenueRoute: AuthenticatedRevenueRoute,
+  AuthenticatedScienceLabRoute: AuthenticatedScienceLabRoute,
   AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
   AuthenticatedTransactionsRoute: AuthenticatedTransactionsRoute,
   AuthenticatedUniversitiesRoute: AuthenticatedUniversitiesRoute,

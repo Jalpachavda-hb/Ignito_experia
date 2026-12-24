@@ -55,7 +55,7 @@ class LabRepository {
       BaseTokenPrice, Complexity, Category, CategoryId,
       Description, TaskDefinition, RuntimeType, RuntimePort,
       RuntimePath, ContainerApiEnabled, ContainerApiPort,
-      DisplayOrder, CreatedBy,
+      DisplayOrder, CreatedBy, AccessType,
     } = labData;
 
     const [res] = await pool.query(
@@ -63,8 +63,8 @@ class LabRepository {
         LabCode, Title, Subtitle, Logo, BaseTokenPrice,
         Complexity, Category, CategoryId, Description, TaskDefinition, RuntimeType,
         RuntimePort, RuntimePath, ContainerApiEnabled, ContainerApiPort,
-        DisplayOrder, Status, CreatedBy
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
+        DisplayOrder, Status, CreatedBy, AccessType
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
       [
         LabCode, Title, Subtitle || null, Logo || null,
         BaseTokenPrice != null ? Number(BaseTokenPrice) : 100.0,
@@ -72,7 +72,8 @@ class LabRepository {
         Category || null, CategoryId ?? null, Description || null, TaskDefinition || null,
         RuntimeType || "ide", RuntimePort || null, RuntimePath || null,
         ContainerApiEnabled ? 1 : 0, ContainerApiPort || null,
-        DisplayOrder || 0, CreatedBy || null
+        DisplayOrder || 0, CreatedBy || null,
+        AccessType === "FREE" ? "FREE" : "PAID",
       ]
     );
     return { LabId: res.insertId, LabCode };
@@ -84,7 +85,7 @@ class LabRepository {
       BaseTokenPrice, Complexity, Category, CategoryId,
       Description, TaskDefinition, RuntimeType, RuntimePort,
       RuntimePath, ContainerApiEnabled, ContainerApiPort,
-      DisplayOrder, UpdatedBy,
+      DisplayOrder, UpdatedBy, AccessType,
     } = labData;
 
     const isNum = !isNaN(Number(labId)) && Number.isInteger(Number(labId));
@@ -99,10 +100,14 @@ class LabRepository {
     const descriptionParams = Description === undefined ? [] : [Description || null];
     const categoryIdSql = CategoryId === undefined ? "" : "CategoryId = ?, ";
     const categoryIdParams = CategoryId === undefined ? [] : [CategoryId];
+    // undefined = keep the stored access type: a client that does not send it must not turn a
+    // FREE lab back into PAID (or the other way round).
+    const accessTypeSql = AccessType === undefined ? "" : "AccessType = ?, ";
+    const accessTypeParams = AccessType === undefined ? [] : [AccessType === "FREE" ? "FREE" : "PAID"];
     await pool.query(
       `UPDATE labs SET
         LabCode = ?, Title = ?, Subtitle = ?, Logo = ?,
-        BaseTokenPrice = ?, Complexity = ?, Category = ?, ${categoryIdSql}
+        BaseTokenPrice = ?, ${accessTypeSql}Complexity = ?, Category = ?, ${categoryIdSql}
         ${descriptionSql}TaskDefinition = ?, RuntimeType = ?,
         RuntimePort = ?, RuntimePath = ?, ContainerApiEnabled = ?,
         ContainerApiPort = ?, DisplayOrder = ?, UpdatedBy = ?, UpdatedDate = NOW()
@@ -110,6 +115,7 @@ class LabRepository {
       [
         LabCode, Title, Subtitle || null, Logo || null,
         BaseTokenPrice != null ? Number(BaseTokenPrice) : 100.0,
+        ...accessTypeParams,
         Complexity || null,
         Category || null, ...categoryIdParams, ...descriptionParams, TaskDefinition || null,
         RuntimeType || "ide", RuntimePort || null, RuntimePath || null,

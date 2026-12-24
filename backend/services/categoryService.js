@@ -3,6 +3,9 @@ import { labService } from "./labService.js";
 import { enrichLabWithCatalog, filterAndSortLabs, getCatalog } from "./labCatalog.js";
 import { awsLabsInfra } from "../config/awsLabs.js";
 import { listAwsLabs } from "./awsLabs/awsLabService.js";
+import { chemistryCatalogLabs } from "./chemistry/catalogue.js";
+import { physicsCatalogLabs } from "./physics/catalogue.js";
+import { isMathematicsVirtualRow, mathematicsCatalogLabs } from "./mathematics/catalogue.js";
 
 const awsConsoleCatalogLabs = () =>
   awsLabsInfra.enabled
@@ -69,7 +72,27 @@ export async function attachLiveCategoriesToLabs(labs) {
 }
 
 export async function getVisibleCatalogLabs(query = {}) {
-  const baseLabs = [...(await labService.getAllActive()), ...awsConsoleCatalogLabs()];
+  const dbLabs = await labService.getAllActive();
+  const seenIds = new Set(dbLabs.map((l) => String(l.labCode || l.id || "").toLowerCase()));
+  const hasPhysics = dbLabs.some((l) => {
+    const id = String(l.labCode || l.id || "").toLowerCase();
+    const title = String(l.title || "").toLowerCase();
+    return id.includes("physics") || id.includes("physical") || (String(l.runtimeType || "").toLowerCase() === "browser" && (title.includes("physics") || title.includes("physical")));
+  });
+  const hasChemistry = dbLabs.some((l) => {
+    const id = String(l.labCode || l.id || "").toLowerCase();
+    const title = String(l.title || "").toLowerCase();
+    return id.includes("chemistry") || /\bchem\b/.test(id) || (String(l.runtimeType || "").toLowerCase() === "browser" && (title.includes("chemistry") || /\bchem\b/.test(title)));
+  });
+  const extras = [...awsConsoleCatalogLabs(), ...chemistryCatalogLabs(), ...physicsCatalogLabs(), ...mathematicsCatalogLabs()].filter((ex) => {
+    const exId = String(ex.id || ex.labCode || "").toLowerCase();
+    if (seenIds.has(exId)) return false;
+    if (exId === "physics-virtual-lab" && hasPhysics) return false;
+    if (exId === "chemistry-virtual-lab" && hasChemistry) return false;
+    if (exId === "mathematics-virtual-lab" && dbLabs.some(isMathematicsVirtualRow)) return false;
+    return true;
+  });
+  const baseLabs = [...dbLabs, ...extras];
   const withLiveCategories = await attachLiveCategoriesToLabs(baseLabs);
   const enriched = withLiveCategories.map(enrichLabWithCatalog);
   return filterAndSortLabs(enriched, query);

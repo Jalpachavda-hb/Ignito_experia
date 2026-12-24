@@ -20,13 +20,16 @@ export interface Lab {
   levelLabel?: string;
   levelOrder?: number;
   levelNote?: string;
-  kind?: 'container' | 'aws-console' | string;
+  kind?: 'container' | 'aws-console' | 'chemistry-virtual' | string;
   topics?: string[];
   notCovered?: string[];
   prerequisites?: string[];
   nextLabs?: string[];
   durationMinutes?: number;
   catalogStatus?: 'ready' | 'new' | 'beta' | 'retired' | string;
+  /** Owner access type: FREE labs are started without tokens (the backend re-checks it). */
+  labAccessType?: 'FREE' | 'PAID';
+  isFree?: boolean;
   [key: string]: any; // Allow other properties from backend
 }
 

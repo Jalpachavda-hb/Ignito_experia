@@ -15,6 +15,9 @@ import { setupJupyterProxy, attachJupyterProxyUpgrade } from "./jupyterProxy.js"
 import { cleanupExpiredSessions } from "./services/sessionCleanup.js";
 import { sessionCleanupService } from "./services/SessionCleanupService.js";
 import { verifyDbConnection } from "./lib/mysql.js";
+import { chemistryReady } from "./lib/chemistrySchema.js";
+import { physicsReady } from "./lib/physicsSchema.js";
+import { scienceReady } from "./repositories/scienceRepository.js";
 import { getRedis } from "./lib/redisClient.js";
 import { lmsTokenService } from "./services/lms/LmsTokenService.js";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
@@ -77,6 +80,9 @@ httpServer.on("upgrade", (req, socket, head) => {
 
 // Verify DB on startup
 verifyDbConnection();
+chemistryReady().catch((e) => console.error("[chemistry] tables not ready, will retry on first use:", e.message));
+physicsReady().catch((e) => console.error("[physics] tables not ready, will retry on first use:", e.message));
+scienceReady().catch((e) => console.error("[science-lab] settings table not ready, will retry on first use:", e.message));
 getRedis().then((redis) => {
   if (redis) lmsTokenService.setRedis(redis);
 });

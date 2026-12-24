@@ -265,6 +265,7 @@ export async function verifyDbConnection() {
 
     await ensureLabDetailsTables(conn);
     await ensureLabCategoriesTables(conn);
+    await ensureLabAccessTypeColumn(conn);
   } catch (err) {
     console.error("[DB] Failed to initialize database:", err.message);
     try {
@@ -361,6 +362,23 @@ export async function ensureLabCategoriesTables(conn) {
     console.log("[DB] Lab categories tables verified/created successfully.");
   } catch (err) {
     console.error("[DB] Could not create lab categories tables:", err.message);
+  }
+}
+
+/**
+ * Free / Paid lab access (database/008_lab_access_type.sql). Additive only: existing labs get
+ * the default 'PAID', which is their current token-based behaviour. Nothing is dropped.
+ */
+export async function ensureLabAccessTypeColumn(conn) {
+  try {
+    await conn.query(
+      "ALTER TABLE `labs` ADD COLUMN `AccessType` ENUM('PAID', 'FREE') NOT NULL DEFAULT 'PAID' AFTER `BaseTokenPrice`;"
+    );
+    console.log("[DB] Added labs.AccessType (existing labs: PAID).");
+  } catch (err) {
+    if (err.code !== "ER_DUP_FIELDNAME") {
+      console.warn(`[DB] labs.AccessType column migration note: ${err.message}`);
+    }
   }
 }
 

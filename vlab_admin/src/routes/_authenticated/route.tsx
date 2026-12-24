@@ -15,7 +15,8 @@ const pathPermissions: Record<string, string> = {
   '/settings': 'SETTINGS',
   '/sessions': 'SESSION_MONITORING',
   '/audit-logs': 'SETTINGS',
-  '/transactions': 'CREDIT_MANAGEMENT'
+  '/transactions': 'CREDIT_MANAGEMENT',
+  '/chemistry-review': 'LAB_MANAGEMENT'
 }
 
 export const Route = createFileRoute('/_authenticated')({

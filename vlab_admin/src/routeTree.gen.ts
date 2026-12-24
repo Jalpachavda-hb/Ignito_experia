@@ -11,166 +11,131 @@
 import { createFileRoute } from '@tanstack/react-router'
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as LoginRouteImport } from './routes/login'
-import { Route as authForgotPasswordRouteImport } from './routes/(auth)/forgot-password'
-import { Route as authOtpRouteImport } from './routes/(auth)/otp'
-import { Route as authSignInRouteImport } from './routes/(auth)/sign-in'
-import { Route as authSignIn2RouteImport } from './routes/(auth)/sign-in-2'
-import { Route as authSignUpRouteImport } from './routes/(auth)/sign-up'
-import { Route as authSsoCallbackRouteImport } from './routes/(auth)/sso-callback'
-import { Route as errors401RouteImport } from './routes/(errors)/401'
-import { Route as errors403RouteImport } from './routes/(errors)/403'
-import { Route as errors404RouteImport } from './routes/(errors)/404'
-import { Route as errors500RouteImport } from './routes/(errors)/500'
-import { Route as errors503RouteImport } from './routes/(errors)/503'
+import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AuthenticatedIndexRouteImport } from './routes/_authenticated/index'
-import { Route as AuthenticatedAuditLogsRouteRouteImport } from './routes/_authenticated/audit-logs/route'
-import { Route as AuthenticatedCoursesRouteRouteImport } from './routes/_authenticated/courses/route'
-import { Route as AuthenticatedCreditsRouteRouteImport } from './routes/_authenticated/credits/route'
-import { Route as AuthenticatedLabsRouteRouteImport } from './routes/_authenticated/labs/route'
-import { Route as AuthenticatedProgramsRouteRouteImport } from './routes/_authenticated/programs/route'
-import { Route as AuthenticatedReportsRouteRouteImport } from './routes/_authenticated/reports/route'
-import { Route as AuthenticatedSemestersRouteRouteImport } from './routes/_authenticated/semesters/route'
-import { Route as AuthenticatedSessionsRouteRouteImport } from './routes/_authenticated/sessions/route'
-import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authenticated/settings/route'
+import { Route as errors503RouteImport } from './routes/(errors)/503'
+import { Route as errors500RouteImport } from './routes/(errors)/500'
+import { Route as errors404RouteImport } from './routes/(errors)/404'
+import { Route as errors403RouteImport } from './routes/(errors)/403'
+import { Route as errors401RouteImport } from './routes/(errors)/401'
+import { Route as authSsoCallbackRouteImport } from './routes/(auth)/sso-callback'
+import { Route as authSignUpRouteImport } from './routes/(auth)/sign-up'
+import { Route as authSignIn2RouteImport } from './routes/(auth)/sign-in-2'
+import { Route as authSignInRouteImport } from './routes/(auth)/sign-in'
+import { Route as authOtpRouteImport } from './routes/(auth)/otp'
+import { Route as authForgotPasswordRouteImport } from './routes/(auth)/forgot-password'
 import { Route as AuthenticatedTransactionsRouteRouteImport } from './routes/_authenticated/transactions/route'
-import { Route as AuthenticatedAppsIndexRouteImport } from './routes/_authenticated/apps/index'
-import { Route as AuthenticatedChatsIndexRouteImport } from './routes/_authenticated/chats/index'
-import { Route as AuthenticatedCoursesCourseIdRouteImport } from './routes/_authenticated/courses/$courseId'
-import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenticated/errors/$error'
-import { Route as AuthenticatedHelpCenterIndexRouteImport } from './routes/_authenticated/help-center/index'
-import { Route as AuthenticatedProgramsProgramIdRouteImport } from './routes/_authenticated/programs/$programId'
-import { Route as AuthenticatedSemestersSemesterIdRouteImport } from './routes/_authenticated/semesters/$semesterId'
-import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
-import { Route as AuthenticatedSettingsAccountRouteImport } from './routes/_authenticated/settings/account'
-import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_authenticated/settings/appearance'
-import { Route as AuthenticatedSettingsDisplayRouteImport } from './routes/_authenticated/settings/display'
-import { Route as AuthenticatedSettingsNotificationsRouteImport } from './routes/_authenticated/settings/notifications'
-import { Route as AuthenticatedStudentAcademicProgressRouteRouteImport } from './routes/_authenticated/student/academic-progress/route'
-import { Route as AuthenticatedStudentBadgesAchievementsRouteRouteImport } from './routes/_authenticated/student/badges-achievements/route'
-import { Route as AuthenticatedStudentCreditWalletRouteRouteImport } from './routes/_authenticated/student/credit-wallet/route'
-import { Route as AuthenticatedStudentDashboardRouteRouteImport } from './routes/_authenticated/student/dashboard/route'
-import { Route as AuthenticatedStudentLabCatalogueRouteRouteImport } from './routes/_authenticated/student/lab-catalogue/route'
-import { Route as AuthenticatedStudentMyLabsRouteRouteImport } from './routes/_authenticated/student/my-labs/route'
-import { Route as AuthenticatedStudentProfileRouteRouteImport } from './routes/_authenticated/student/profile/route'
-import { Route as AuthenticatedStudentTransactionsRouteRouteImport } from './routes/_authenticated/student/transactions/route'
+import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authenticated/settings/route'
+import { Route as AuthenticatedSessionsRouteRouteImport } from './routes/_authenticated/sessions/route'
+import { Route as AuthenticatedSemestersRouteRouteImport } from './routes/_authenticated/semesters/route'
+import { Route as AuthenticatedReportsRouteRouteImport } from './routes/_authenticated/reports/route'
+import { Route as AuthenticatedProgramsRouteRouteImport } from './routes/_authenticated/programs/route'
+import { Route as AuthenticatedLabsRouteRouteImport } from './routes/_authenticated/labs/route'
+import { Route as AuthenticatedCreditsRouteRouteImport } from './routes/_authenticated/credits/route'
+import { Route as AuthenticatedCoursesRouteRouteImport } from './routes/_authenticated/courses/route'
+import { Route as AuthenticatedChemistryReviewRouteRouteImport } from './routes/_authenticated/chemistry-review/route'
+import { Route as AuthenticatedAuditLogsRouteRouteImport } from './routes/_authenticated/audit-logs/route'
 import { Route as AuthenticatedUsersIndexRouteImport } from './routes/_authenticated/users/index'
-import { Route as AuthenticatedAdminComputeAwsRouteImport } from './routes/_authenticated/admin.compute.aws'
+import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
+import { Route as AuthenticatedHelpCenterIndexRouteImport } from './routes/_authenticated/help-center/index'
+import { Route as AuthenticatedChatsIndexRouteImport } from './routes/_authenticated/chats/index'
+import { Route as AuthenticatedAppsIndexRouteImport } from './routes/_authenticated/apps/index'
+import { Route as AuthenticatedSettingsNotificationsRouteImport } from './routes/_authenticated/settings/notifications'
+import { Route as AuthenticatedSettingsDisplayRouteImport } from './routes/_authenticated/settings/display'
+import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_authenticated/settings/appearance'
+import { Route as AuthenticatedSettingsAccountRouteImport } from './routes/_authenticated/settings/account'
+import { Route as AuthenticatedSemestersSemesterIdRouteImport } from './routes/_authenticated/semesters/$semesterId'
+import { Route as AuthenticatedProgramsProgramIdRouteImport } from './routes/_authenticated/programs/$programId'
+import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenticated/errors/$error'
+import { Route as AuthenticatedCoursesCourseIdRouteImport } from './routes/_authenticated/courses/$courseId'
+import { Route as AuthenticatedStudentTransactionsRouteRouteImport } from './routes/_authenticated/student/transactions/route'
+import { Route as AuthenticatedStudentScienceLabRouteRouteImport } from './routes/_authenticated/student/science-lab/route'
+import { Route as AuthenticatedStudentProfileRouteRouteImport } from './routes/_authenticated/student/profile/route'
+import { Route as AuthenticatedStudentPhysicsLabRouteRouteImport } from './routes/_authenticated/student/physics-lab/route'
+import { Route as AuthenticatedStudentMyLabsRouteRouteImport } from './routes/_authenticated/student/my-labs/route'
+import { Route as AuthenticatedStudentMathLabRouteRouteImport } from './routes/_authenticated/student/math-lab/route'
+import { Route as AuthenticatedStudentLabCatalogueRouteRouteImport } from './routes/_authenticated/student/lab-catalogue/route'
+import { Route as AuthenticatedStudentDashboardRouteRouteImport } from './routes/_authenticated/student/dashboard/route'
+import { Route as AuthenticatedStudentCreditWalletRouteRouteImport } from './routes/_authenticated/student/credit-wallet/route'
+import { Route as AuthenticatedStudentChemistryRouteRouteImport } from './routes/_authenticated/student/chemistry/route'
+import { Route as AuthenticatedStudentBadgesAchievementsRouteRouteImport } from './routes/_authenticated/student/badges-achievements/route'
+import { Route as AuthenticatedStudentAcademicProgressRouteRouteImport } from './routes/_authenticated/student/academic-progress/route'
 import { Route as AuthenticatedAdminComputeRdpRouteImport } from './routes/_authenticated/admin.compute.rdp'
+import { Route as AuthenticatedAdminComputeAwsRouteImport } from './routes/_authenticated/admin.compute.aws'
 
-const AuthenticatedAuditLogsIndexLazyRouteImport = createFileRoute(
-  '/_authenticated/audit-logs/',
-)()
-const AuthenticatedCoursesIndexLazyRouteImport = createFileRoute(
-  '/_authenticated/courses/',
-)()
-const AuthenticatedCreditsIndexLazyRouteImport = createFileRoute(
-  '/_authenticated/credits/',
-)()
-const AuthenticatedLabsIndexLazyRouteImport = createFileRoute(
-  '/_authenticated/labs/',
-)()
-const AuthenticatedProgramsIndexLazyRouteImport = createFileRoute(
-  '/_authenticated/programs/',
-)()
-const AuthenticatedReportsIndexLazyRouteImport = createFileRoute(
-  '/_authenticated/reports/',
-)()
-const AuthenticatedSemestersIndexLazyRouteImport = createFileRoute(
-  '/_authenticated/semesters/',
+const AuthenticatedTransactionsIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/transactions/',
 )()
 const AuthenticatedSessionsIndexLazyRouteImport = createFileRoute(
   '/_authenticated/sessions/',
 )()
-const AuthenticatedTransactionsIndexLazyRouteImport = createFileRoute(
-  '/_authenticated/transactions/',
+const AuthenticatedSemestersIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/semesters/',
 )()
-const AuthenticatedStudentAcademicProgressIndexLazyRouteImport =
-  createFileRoute('/_authenticated/student/academic-progress/')()
-const AuthenticatedStudentBadgesAchievementsIndexLazyRouteImport =
-  createFileRoute('/_authenticated/student/badges-achievements/')()
-const AuthenticatedStudentCreditWalletIndexLazyRouteImport = createFileRoute(
-  '/_authenticated/student/credit-wallet/',
+const AuthenticatedReportsIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/reports/',
 )()
-const AuthenticatedStudentDashboardIndexLazyRouteImport = createFileRoute(
-  '/_authenticated/student/dashboard/',
+const AuthenticatedProgramsIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/programs/',
 )()
-const AuthenticatedStudentLabCatalogueIndexLazyRouteImport = createFileRoute(
-  '/_authenticated/student/lab-catalogue/',
+const AuthenticatedLabsIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/labs/',
 )()
-const AuthenticatedStudentMyLabsIndexLazyRouteImport = createFileRoute(
-  '/_authenticated/student/my-labs/',
+const AuthenticatedCreditsIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/credits/',
 )()
-const AuthenticatedStudentProfileIndexLazyRouteImport = createFileRoute(
-  '/_authenticated/student/profile/',
+const AuthenticatedCoursesIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/courses/',
+)()
+const AuthenticatedChemistryReviewIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/chemistry-review/',
+)()
+const AuthenticatedAuditLogsIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/audit-logs/',
 )()
 const AuthenticatedStudentTransactionsIndexLazyRouteImport = createFileRoute(
   '/_authenticated/student/transactions/',
 )()
+const AuthenticatedStudentScienceLabIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/student/science-lab/',
+)()
+const AuthenticatedStudentProfileIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/student/profile/',
+)()
+const AuthenticatedStudentPhysicsLabIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/student/physics-lab/',
+)()
+const AuthenticatedStudentMyLabsIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/student/my-labs/',
+)()
+const AuthenticatedStudentMathLabIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/student/math-lab/',
+)()
+const AuthenticatedStudentLabCatalogueIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/student/lab-catalogue/',
+)()
+const AuthenticatedStudentDashboardIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/student/dashboard/',
+)()
+const AuthenticatedStudentCreditWalletIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/student/credit-wallet/',
+)()
+const AuthenticatedStudentChemistryIndexLazyRouteImport = createFileRoute(
+  '/_authenticated/student/chemistry/',
+)()
+const AuthenticatedStudentBadgesAchievementsIndexLazyRouteImport =
+  createFileRoute('/_authenticated/student/badges-achievements/')()
+const AuthenticatedStudentAcademicProgressIndexLazyRouteImport =
+  createFileRoute('/_authenticated/student/academic-progress/')()
 
-const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
-  id: '/_authenticated',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
-const authForgotPasswordRoute = authForgotPasswordRouteImport.update({
-  id: '/(auth)/forgot-password',
-  path: '/forgot-password',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const authOtpRoute = authOtpRouteImport.update({
-  id: '/(auth)/otp',
-  path: '/otp',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const authSignInRoute = authSignInRouteImport.update({
-  id: '/(auth)/sign-in',
-  path: '/sign-in',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const authSignIn2Route = authSignIn2RouteImport.update({
-  id: '/(auth)/sign-in-2',
-  path: '/sign-in-2',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const authSignUpRoute = authSignUpRouteImport.update({
-  id: '/(auth)/sign-up',
-  path: '/sign-up',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const authSsoCallbackRoute = authSsoCallbackRouteImport.update({
-  id: '/(auth)/sso-callback',
-  path: '/sso-callback',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const errors401Route = errors401RouteImport.update({
-  id: '/(errors)/401',
-  path: '/401',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const errors403Route = errors403RouteImport.update({
-  id: '/(errors)/403',
-  path: '/403',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const errors404Route = errors404RouteImport.update({
-  id: '/(errors)/404',
-  path: '/404',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const errors500Route = errors500RouteImport.update({
-  id: '/(errors)/500',
-  path: '/500',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const errors503Route = errors503RouteImport.update({
-  id: '/(errors)/503',
-  path: '/503',
+const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
+  id: '/_authenticated',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedIndexRoute = AuthenticatedIndexRouteImport.update({
@@ -178,51 +143,65 @@ const AuthenticatedIndexRoute = AuthenticatedIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
-const AuthenticatedAuditLogsRouteRoute =
-  AuthenticatedAuditLogsRouteRouteImport.update({
-    id: '/audit-logs',
-    path: '/audit-logs',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedCoursesRouteRoute =
-  AuthenticatedCoursesRouteRouteImport.update({
-    id: '/courses',
-    path: '/courses',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedCreditsRouteRoute =
-  AuthenticatedCreditsRouteRouteImport.update({
-    id: '/credits',
-    path: '/credits',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedLabsRouteRoute = AuthenticatedLabsRouteRouteImport.update({
-  id: '/labs',
-  path: '/labs',
-  getParentRoute: () => AuthenticatedRouteRoute,
+const errors503Route = errors503RouteImport.update({
+  id: '/(errors)/503',
+  path: '/503',
+  getParentRoute: () => rootRouteImport,
 } as any)
-const AuthenticatedProgramsRouteRoute =
-  AuthenticatedProgramsRouteRouteImport.update({
-    id: '/programs',
-    path: '/programs',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedReportsRouteRoute =
-  AuthenticatedReportsRouteRouteImport.update({
-    id: '/reports',
-    path: '/reports',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedSemestersRouteRoute =
-  AuthenticatedSemestersRouteRouteImport.update({
-    id: '/semesters',
-    path: '/semesters',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedSessionsRouteRoute =
-  AuthenticatedSessionsRouteRouteImport.update({
-    id: '/sessions',
-    path: '/sessions',
+const errors500Route = errors500RouteImport.update({
+  id: '/(errors)/500',
+  path: '/500',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const errors404Route = errors404RouteImport.update({
+  id: '/(errors)/404',
+  path: '/404',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const errors403Route = errors403RouteImport.update({
+  id: '/(errors)/403',
+  path: '/403',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const errors401Route = errors401RouteImport.update({
+  id: '/(errors)/401',
+  path: '/401',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const authSsoCallbackRoute = authSsoCallbackRouteImport.update({
+  id: '/(auth)/sso-callback',
+  path: '/sso-callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const authSignUpRoute = authSignUpRouteImport.update({
+  id: '/(auth)/sign-up',
+  path: '/sign-up',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const authSignIn2Route = authSignIn2RouteImport.update({
+  id: '/(auth)/sign-in-2',
+  path: '/sign-in-2',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const authSignInRoute = authSignInRouteImport.update({
+  id: '/(auth)/sign-in',
+  path: '/sign-in',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const authOtpRoute = authOtpRouteImport.update({
+  id: '/(auth)/otp',
+  path: '/otp',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const authForgotPasswordRoute = authForgotPasswordRouteImport.update({
+  id: '/(auth)/forgot-password',
+  path: '/forgot-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthenticatedTransactionsRouteRoute =
+  AuthenticatedTransactionsRouteRouteImport.update({
+    id: '/transactions',
+    path: '/transactions',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedSettingsRouteRoute =
@@ -231,196 +210,57 @@ const AuthenticatedSettingsRouteRoute =
     path: '/settings',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedTransactionsRouteRoute =
-  AuthenticatedTransactionsRouteRouteImport.update({
-    id: '/transactions',
-    path: '/transactions',
+const AuthenticatedSessionsRouteRoute =
+  AuthenticatedSessionsRouteRouteImport.update({
+    id: '/sessions',
+    path: '/sessions',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedAppsIndexRoute = AuthenticatedAppsIndexRouteImport.update({
-  id: '/apps/',
-  path: '/apps/',
+const AuthenticatedSemestersRouteRoute =
+  AuthenticatedSemestersRouteRouteImport.update({
+    id: '/semesters',
+    path: '/semesters',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedReportsRouteRoute =
+  AuthenticatedReportsRouteRouteImport.update({
+    id: '/reports',
+    path: '/reports',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedProgramsRouteRoute =
+  AuthenticatedProgramsRouteRouteImport.update({
+    id: '/programs',
+    path: '/programs',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedLabsRouteRoute = AuthenticatedLabsRouteRouteImport.update({
+  id: '/labs',
+  path: '/labs',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
-const AuthenticatedAuditLogsIndexLazyRoute =
-  AuthenticatedAuditLogsIndexLazyRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedAuditLogsRouteRoute,
-  } as any).lazy(() =>
-    import('./routes/_authenticated/audit-logs/index.lazy').then(
-      (d) => d.Route,
-    ),
-  )
-const AuthenticatedChatsIndexRoute = AuthenticatedChatsIndexRouteImport.update({
-  id: '/chats/',
-  path: '/chats/',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
-const AuthenticatedCoursesIndexLazyRoute =
-  AuthenticatedCoursesIndexLazyRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedCoursesRouteRoute,
-  } as any).lazy(() =>
-    import('./routes/_authenticated/courses/index.lazy').then((d) => d.Route),
-  )
-const AuthenticatedCoursesCourseIdRoute =
-  AuthenticatedCoursesCourseIdRouteImport.update({
-    id: '/$courseId',
-    path: '/$courseId',
-    getParentRoute: () => AuthenticatedCoursesRouteRoute,
-  } as any)
-const AuthenticatedCreditsIndexLazyRoute =
-  AuthenticatedCreditsIndexLazyRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedCreditsRouteRoute,
-  } as any).lazy(() =>
-    import('./routes/_authenticated/credits/index.lazy').then((d) => d.Route),
-  )
-const AuthenticatedErrorsErrorRoute =
-  AuthenticatedErrorsErrorRouteImport.update({
-    id: '/errors/$error',
-    path: '/errors/$error',
+const AuthenticatedCreditsRouteRoute =
+  AuthenticatedCreditsRouteRouteImport.update({
+    id: '/credits',
+    path: '/credits',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedHelpCenterIndexRoute =
-  AuthenticatedHelpCenterIndexRouteImport.update({
-    id: '/help-center/',
-    path: '/help-center/',
+const AuthenticatedCoursesRouteRoute =
+  AuthenticatedCoursesRouteRouteImport.update({
+    id: '/courses',
+    path: '/courses',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedLabsIndexLazyRoute =
-  AuthenticatedLabsIndexLazyRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedLabsRouteRoute,
-  } as any).lazy(() =>
-    import('./routes/_authenticated/labs/index.lazy').then((d) => d.Route),
-  )
-const AuthenticatedProgramsIndexLazyRoute =
-  AuthenticatedProgramsIndexLazyRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedProgramsRouteRoute,
-  } as any).lazy(() =>
-    import('./routes/_authenticated/programs/index.lazy').then((d) => d.Route),
-  )
-const AuthenticatedProgramsProgramIdRoute =
-  AuthenticatedProgramsProgramIdRouteImport.update({
-    id: '/$programId',
-    path: '/$programId',
-    getParentRoute: () => AuthenticatedProgramsRouteRoute,
-  } as any)
-const AuthenticatedReportsIndexLazyRoute =
-  AuthenticatedReportsIndexLazyRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedReportsRouteRoute,
-  } as any).lazy(() =>
-    import('./routes/_authenticated/reports/index.lazy').then((d) => d.Route),
-  )
-const AuthenticatedSemestersIndexLazyRoute =
-  AuthenticatedSemestersIndexLazyRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedSemestersRouteRoute,
-  } as any).lazy(() =>
-    import('./routes/_authenticated/semesters/index.lazy').then((d) => d.Route),
-  )
-const AuthenticatedSemestersSemesterIdRoute =
-  AuthenticatedSemestersSemesterIdRouteImport.update({
-    id: '/$semesterId',
-    path: '/$semesterId',
-    getParentRoute: () => AuthenticatedSemestersRouteRoute,
-  } as any)
-const AuthenticatedSessionsIndexLazyRoute =
-  AuthenticatedSessionsIndexLazyRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedSessionsRouteRoute,
-  } as any).lazy(() =>
-    import('./routes/_authenticated/sessions/index.lazy').then((d) => d.Route),
-  )
-const AuthenticatedSettingsIndexRoute =
-  AuthenticatedSettingsIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedSettingsRouteRoute,
-  } as any).lazy(() =>
-    import('./routes/_authenticated/settings/index.lazy').then((d) => d.Route),
-  )
-const AuthenticatedSettingsAccountRoute =
-  AuthenticatedSettingsAccountRouteImport.update({
-    id: '/account',
-    path: '/account',
-    getParentRoute: () => AuthenticatedSettingsRouteRoute,
-  } as any)
-const AuthenticatedSettingsAppearanceRoute =
-  AuthenticatedSettingsAppearanceRouteImport.update({
-    id: '/appearance',
-    path: '/appearance',
-    getParentRoute: () => AuthenticatedSettingsRouteRoute,
-  } as any)
-const AuthenticatedSettingsDisplayRoute =
-  AuthenticatedSettingsDisplayRouteImport.update({
-    id: '/display',
-    path: '/display',
-    getParentRoute: () => AuthenticatedSettingsRouteRoute,
-  } as any)
-const AuthenticatedSettingsNotificationsRoute =
-  AuthenticatedSettingsNotificationsRouteImport.update({
-    id: '/notifications',
-    path: '/notifications',
-    getParentRoute: () => AuthenticatedSettingsRouteRoute,
-  } as any)
-const AuthenticatedStudentAcademicProgressRouteRoute =
-  AuthenticatedStudentAcademicProgressRouteRouteImport.update({
-    id: '/student/academic-progress',
-    path: '/student/academic-progress',
+const AuthenticatedChemistryReviewRouteRoute =
+  AuthenticatedChemistryReviewRouteRouteImport.update({
+    id: '/chemistry-review',
+    path: '/chemistry-review',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedStudentBadgesAchievementsRouteRoute =
-  AuthenticatedStudentBadgesAchievementsRouteRouteImport.update({
-    id: '/student/badges-achievements',
-    path: '/student/badges-achievements',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedStudentCreditWalletRouteRoute =
-  AuthenticatedStudentCreditWalletRouteRouteImport.update({
-    id: '/student/credit-wallet',
-    path: '/student/credit-wallet',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedStudentDashboardRouteRoute =
-  AuthenticatedStudentDashboardRouteRouteImport.update({
-    id: '/student/dashboard',
-    path: '/student/dashboard',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedStudentLabCatalogueRouteRoute =
-  AuthenticatedStudentLabCatalogueRouteRouteImport.update({
-    id: '/student/lab-catalogue',
-    path: '/student/lab-catalogue',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedStudentMyLabsRouteRoute =
-  AuthenticatedStudentMyLabsRouteRouteImport.update({
-    id: '/student/my-labs',
-    path: '/student/my-labs',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedStudentProfileRouteRoute =
-  AuthenticatedStudentProfileRouteRouteImport.update({
-    id: '/student/profile',
-    path: '/student/profile',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedStudentTransactionsRouteRoute =
-  AuthenticatedStudentTransactionsRouteRouteImport.update({
-    id: '/student/transactions',
-    path: '/student/transactions',
+const AuthenticatedAuditLogsRouteRoute =
+  AuthenticatedAuditLogsRouteRouteImport.update({
+    id: '/audit-logs',
+    path: '/audit-logs',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedTransactionsIndexLazyRoute =
@@ -433,80 +273,248 @@ const AuthenticatedTransactionsIndexLazyRoute =
       (d) => d.Route,
     ),
   )
+const AuthenticatedSessionsIndexLazyRoute =
+  AuthenticatedSessionsIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedSessionsRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/sessions/index.lazy').then((d) => d.Route),
+  )
+const AuthenticatedSemestersIndexLazyRoute =
+  AuthenticatedSemestersIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedSemestersRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/semesters/index.lazy').then((d) => d.Route),
+  )
+const AuthenticatedReportsIndexLazyRoute =
+  AuthenticatedReportsIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedReportsRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/reports/index.lazy').then((d) => d.Route),
+  )
+const AuthenticatedProgramsIndexLazyRoute =
+  AuthenticatedProgramsIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedProgramsRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/programs/index.lazy').then((d) => d.Route),
+  )
+const AuthenticatedLabsIndexLazyRoute =
+  AuthenticatedLabsIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedLabsRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/labs/index.lazy').then((d) => d.Route),
+  )
+const AuthenticatedCreditsIndexLazyRoute =
+  AuthenticatedCreditsIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedCreditsRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/credits/index.lazy').then((d) => d.Route),
+  )
+const AuthenticatedCoursesIndexLazyRoute =
+  AuthenticatedCoursesIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedCoursesRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/courses/index.lazy').then((d) => d.Route),
+  )
+const AuthenticatedChemistryReviewIndexLazyRoute =
+  AuthenticatedChemistryReviewIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedChemistryReviewRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/chemistry-review/index.lazy').then(
+      (d) => d.Route,
+    ),
+  )
+const AuthenticatedAuditLogsIndexLazyRoute =
+  AuthenticatedAuditLogsIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedAuditLogsRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/audit-logs/index.lazy').then(
+      (d) => d.Route,
+    ),
+  )
 const AuthenticatedUsersIndexRoute = AuthenticatedUsersIndexRouteImport.update({
   id: '/users/',
   path: '/users/',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
-const AuthenticatedAdminComputeAwsRoute =
-  AuthenticatedAdminComputeAwsRouteImport.update({
-    id: '/admin/compute/aws',
-    path: '/admin/compute/aws',
+const AuthenticatedSettingsIndexRoute =
+  AuthenticatedSettingsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedSettingsRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/settings/index.lazy').then((d) => d.Route),
+  )
+const AuthenticatedHelpCenterIndexRoute =
+  AuthenticatedHelpCenterIndexRouteImport.update({
+    id: '/help-center/',
+    path: '/help-center/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedAdminComputeRdpRoute =
-  AuthenticatedAdminComputeRdpRouteImport.update({
-    id: '/admin/compute/rdp',
-    path: '/admin/compute/rdp',
+const AuthenticatedChatsIndexRoute = AuthenticatedChatsIndexRouteImport.update({
+  id: '/chats/',
+  path: '/chats/',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedAppsIndexRoute = AuthenticatedAppsIndexRouteImport.update({
+  id: '/apps/',
+  path: '/apps/',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedSettingsNotificationsRoute =
+  AuthenticatedSettingsNotificationsRouteImport.update({
+    id: '/notifications',
+    path: '/notifications',
+    getParentRoute: () => AuthenticatedSettingsRouteRoute,
+  } as any)
+const AuthenticatedSettingsDisplayRoute =
+  AuthenticatedSettingsDisplayRouteImport.update({
+    id: '/display',
+    path: '/display',
+    getParentRoute: () => AuthenticatedSettingsRouteRoute,
+  } as any)
+const AuthenticatedSettingsAppearanceRoute =
+  AuthenticatedSettingsAppearanceRouteImport.update({
+    id: '/appearance',
+    path: '/appearance',
+    getParentRoute: () => AuthenticatedSettingsRouteRoute,
+  } as any)
+const AuthenticatedSettingsAccountRoute =
+  AuthenticatedSettingsAccountRouteImport.update({
+    id: '/account',
+    path: '/account',
+    getParentRoute: () => AuthenticatedSettingsRouteRoute,
+  } as any)
+const AuthenticatedSemestersSemesterIdRoute =
+  AuthenticatedSemestersSemesterIdRouteImport.update({
+    id: '/$semesterId',
+    path: '/$semesterId',
+    getParentRoute: () => AuthenticatedSemestersRouteRoute,
+  } as any)
+const AuthenticatedProgramsProgramIdRoute =
+  AuthenticatedProgramsProgramIdRouteImport.update({
+    id: '/$programId',
+    path: '/$programId',
+    getParentRoute: () => AuthenticatedProgramsRouteRoute,
+  } as any)
+const AuthenticatedErrorsErrorRoute =
+  AuthenticatedErrorsErrorRouteImport.update({
+    id: '/errors/$error',
+    path: '/errors/$error',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedStudentAcademicProgressIndexLazyRoute =
-  AuthenticatedStudentAcademicProgressIndexLazyRouteImport.update({
+const AuthenticatedCoursesCourseIdRoute =
+  AuthenticatedCoursesCourseIdRouteImport.update({
+    id: '/$courseId',
+    path: '/$courseId',
+    getParentRoute: () => AuthenticatedCoursesRouteRoute,
+  } as any)
+const AuthenticatedStudentTransactionsRouteRoute =
+  AuthenticatedStudentTransactionsRouteRouteImport.update({
+    id: '/student/transactions',
+    path: '/student/transactions',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedStudentScienceLabRouteRoute =
+  AuthenticatedStudentScienceLabRouteRouteImport.update({
+    id: '/student/science-lab',
+    path: '/student/science-lab',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedStudentProfileRouteRoute =
+  AuthenticatedStudentProfileRouteRouteImport.update({
+    id: '/student/profile',
+    path: '/student/profile',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedStudentPhysicsLabRouteRoute =
+  AuthenticatedStudentPhysicsLabRouteRouteImport.update({
+    id: '/student/physics-lab',
+    path: '/student/physics-lab',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedStudentMyLabsRouteRoute =
+  AuthenticatedStudentMyLabsRouteRouteImport.update({
+    id: '/student/my-labs',
+    path: '/student/my-labs',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedStudentMathLabRouteRoute =
+  AuthenticatedStudentMathLabRouteRouteImport.update({
+    id: '/student/math-lab',
+    path: '/student/math-lab',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedStudentLabCatalogueRouteRoute =
+  AuthenticatedStudentLabCatalogueRouteRouteImport.update({
+    id: '/student/lab-catalogue',
+    path: '/student/lab-catalogue',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedStudentDashboardRouteRoute =
+  AuthenticatedStudentDashboardRouteRouteImport.update({
+    id: '/student/dashboard',
+    path: '/student/dashboard',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedStudentCreditWalletRouteRoute =
+  AuthenticatedStudentCreditWalletRouteRouteImport.update({
+    id: '/student/credit-wallet',
+    path: '/student/credit-wallet',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedStudentChemistryRouteRoute =
+  AuthenticatedStudentChemistryRouteRouteImport.update({
+    id: '/student/chemistry',
+    path: '/student/chemistry',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedStudentBadgesAchievementsRouteRoute =
+  AuthenticatedStudentBadgesAchievementsRouteRouteImport.update({
+    id: '/student/badges-achievements',
+    path: '/student/badges-achievements',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedStudentAcademicProgressRouteRoute =
+  AuthenticatedStudentAcademicProgressRouteRouteImport.update({
+    id: '/student/academic-progress',
+    path: '/student/academic-progress',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedStudentTransactionsIndexLazyRoute =
+  AuthenticatedStudentTransactionsIndexLazyRouteImport.update({
     id: '/',
     path: '/',
-    getParentRoute: () => AuthenticatedStudentAcademicProgressRouteRoute,
+    getParentRoute: () => AuthenticatedStudentTransactionsRouteRoute,
   } as any).lazy(() =>
-    import('./routes/_authenticated/student/academic-progress/index.lazy').then(
+    import('./routes/_authenticated/student/transactions/index.lazy').then(
       (d) => d.Route,
     ),
   )
-const AuthenticatedStudentBadgesAchievementsIndexLazyRoute =
-  AuthenticatedStudentBadgesAchievementsIndexLazyRouteImport.update({
+const AuthenticatedStudentScienceLabIndexLazyRoute =
+  AuthenticatedStudentScienceLabIndexLazyRouteImport.update({
     id: '/',
     path: '/',
-    getParentRoute: () => AuthenticatedStudentBadgesAchievementsRouteRoute,
+    getParentRoute: () => AuthenticatedStudentScienceLabRouteRoute,
   } as any).lazy(() =>
-    import('./routes/_authenticated/student/badges-achievements/index.lazy').then(
-      (d) => d.Route,
-    ),
-  )
-const AuthenticatedStudentCreditWalletIndexLazyRoute =
-  AuthenticatedStudentCreditWalletIndexLazyRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedStudentCreditWalletRouteRoute,
-  } as any).lazy(() =>
-    import('./routes/_authenticated/student/credit-wallet/index.lazy').then(
-      (d) => d.Route,
-    ),
-  )
-const AuthenticatedStudentDashboardIndexLazyRoute =
-  AuthenticatedStudentDashboardIndexLazyRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedStudentDashboardRouteRoute,
-  } as any).lazy(() =>
-    import('./routes/_authenticated/student/dashboard/index.lazy').then(
-      (d) => d.Route,
-    ),
-  )
-const AuthenticatedStudentLabCatalogueIndexLazyRoute =
-  AuthenticatedStudentLabCatalogueIndexLazyRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedStudentLabCatalogueRouteRoute,
-  } as any).lazy(() =>
-    import('./routes/_authenticated/student/lab-catalogue/index.lazy').then(
-      (d) => d.Route,
-    ),
-  )
-const AuthenticatedStudentMyLabsIndexLazyRoute =
-  AuthenticatedStudentMyLabsIndexLazyRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedStudentMyLabsRouteRoute,
-  } as any).lazy(() =>
-    import('./routes/_authenticated/student/my-labs/index.lazy').then(
+    import('./routes/_authenticated/student/science-lab/index.lazy').then(
       (d) => d.Route,
     ),
   )
@@ -520,21 +528,114 @@ const AuthenticatedStudentProfileIndexLazyRoute =
       (d) => d.Route,
     ),
   )
-const AuthenticatedStudentTransactionsIndexLazyRoute =
-  AuthenticatedStudentTransactionsIndexLazyRouteImport.update({
+const AuthenticatedStudentPhysicsLabIndexLazyRoute =
+  AuthenticatedStudentPhysicsLabIndexLazyRouteImport.update({
     id: '/',
     path: '/',
-    getParentRoute: () => AuthenticatedStudentTransactionsRouteRoute,
+    getParentRoute: () => AuthenticatedStudentPhysicsLabRouteRoute,
   } as any).lazy(() =>
-    import('./routes/_authenticated/student/transactions/index.lazy').then(
+    import('./routes/_authenticated/student/physics-lab/index.lazy').then(
       (d) => d.Route,
     ),
   )
+const AuthenticatedStudentMyLabsIndexLazyRoute =
+  AuthenticatedStudentMyLabsIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedStudentMyLabsRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/student/my-labs/index.lazy').then(
+      (d) => d.Route,
+    ),
+  )
+const AuthenticatedStudentMathLabIndexLazyRoute =
+  AuthenticatedStudentMathLabIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedStudentMathLabRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/student/math-lab/index.lazy').then(
+      (d) => d.Route,
+    ),
+  )
+const AuthenticatedStudentLabCatalogueIndexLazyRoute =
+  AuthenticatedStudentLabCatalogueIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedStudentLabCatalogueRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/student/lab-catalogue/index.lazy').then(
+      (d) => d.Route,
+    ),
+  )
+const AuthenticatedStudentDashboardIndexLazyRoute =
+  AuthenticatedStudentDashboardIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedStudentDashboardRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/student/dashboard/index.lazy').then(
+      (d) => d.Route,
+    ),
+  )
+const AuthenticatedStudentCreditWalletIndexLazyRoute =
+  AuthenticatedStudentCreditWalletIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedStudentCreditWalletRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/student/credit-wallet/index.lazy').then(
+      (d) => d.Route,
+    ),
+  )
+const AuthenticatedStudentChemistryIndexLazyRoute =
+  AuthenticatedStudentChemistryIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedStudentChemistryRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/student/chemistry/index.lazy').then(
+      (d) => d.Route,
+    ),
+  )
+const AuthenticatedStudentBadgesAchievementsIndexLazyRoute =
+  AuthenticatedStudentBadgesAchievementsIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedStudentBadgesAchievementsRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/student/badges-achievements/index.lazy').then(
+      (d) => d.Route,
+    ),
+  )
+const AuthenticatedStudentAcademicProgressIndexLazyRoute =
+  AuthenticatedStudentAcademicProgressIndexLazyRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedStudentAcademicProgressRouteRoute,
+  } as any).lazy(() =>
+    import('./routes/_authenticated/student/academic-progress/index.lazy').then(
+      (d) => d.Route,
+    ),
+  )
+const AuthenticatedAdminComputeRdpRoute =
+  AuthenticatedAdminComputeRdpRouteImport.update({
+    id: '/admin/compute/rdp',
+    path: '/admin/compute/rdp',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedAdminComputeAwsRoute =
+  AuthenticatedAdminComputeAwsRouteImport.update({
+    id: '/admin/compute/aws',
+    path: '/admin/compute/aws',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedIndexRoute
   '/login': typeof LoginRoute
   '/audit-logs': typeof AuthenticatedAuditLogsRouteRouteWithChildren
+  '/chemistry-review': typeof AuthenticatedChemistryReviewRouteRouteWithChildren
   '/courses': typeof AuthenticatedCoursesRouteRouteWithChildren
   '/credits': typeof AuthenticatedCreditsRouteRouteWithChildren
   '/labs': typeof AuthenticatedLabsRouteRouteWithChildren
@@ -557,11 +658,15 @@ export interface FileRoutesByFullPath {
   '/503': typeof errors503Route
   '/student/academic-progress': typeof AuthenticatedStudentAcademicProgressRouteRouteWithChildren
   '/student/badges-achievements': typeof AuthenticatedStudentBadgesAchievementsRouteRouteWithChildren
+  '/student/chemistry': typeof AuthenticatedStudentChemistryRouteRouteWithChildren
   '/student/credit-wallet': typeof AuthenticatedStudentCreditWalletRouteRouteWithChildren
   '/student/dashboard': typeof AuthenticatedStudentDashboardRouteRouteWithChildren
   '/student/lab-catalogue': typeof AuthenticatedStudentLabCatalogueRouteRouteWithChildren
+  '/student/math-lab': typeof AuthenticatedStudentMathLabRouteRouteWithChildren
   '/student/my-labs': typeof AuthenticatedStudentMyLabsRouteRouteWithChildren
+  '/student/physics-lab': typeof AuthenticatedStudentPhysicsLabRouteRouteWithChildren
   '/student/profile': typeof AuthenticatedStudentProfileRouteRouteWithChildren
+  '/student/science-lab': typeof AuthenticatedStudentScienceLabRouteRouteWithChildren
   '/student/transactions': typeof AuthenticatedStudentTransactionsRouteRouteWithChildren
   '/courses/$courseId': typeof AuthenticatedCoursesCourseIdRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
@@ -577,6 +682,7 @@ export interface FileRoutesByFullPath {
   '/settings/': typeof AuthenticatedSettingsIndexRoute
   '/users/': typeof AuthenticatedUsersIndexRoute
   '/audit-logs/': typeof AuthenticatedAuditLogsIndexLazyRoute
+  '/chemistry-review/': typeof AuthenticatedChemistryReviewIndexLazyRoute
   '/courses/': typeof AuthenticatedCoursesIndexLazyRoute
   '/credits/': typeof AuthenticatedCreditsIndexLazyRoute
   '/labs/': typeof AuthenticatedLabsIndexLazyRoute
@@ -589,11 +695,15 @@ export interface FileRoutesByFullPath {
   '/admin/compute/rdp': typeof AuthenticatedAdminComputeRdpRoute
   '/student/academic-progress/': typeof AuthenticatedStudentAcademicProgressIndexLazyRoute
   '/student/badges-achievements/': typeof AuthenticatedStudentBadgesAchievementsIndexLazyRoute
+  '/student/chemistry/': typeof AuthenticatedStudentChemistryIndexLazyRoute
   '/student/credit-wallet/': typeof AuthenticatedStudentCreditWalletIndexLazyRoute
   '/student/dashboard/': typeof AuthenticatedStudentDashboardIndexLazyRoute
   '/student/lab-catalogue/': typeof AuthenticatedStudentLabCatalogueIndexLazyRoute
+  '/student/math-lab/': typeof AuthenticatedStudentMathLabIndexLazyRoute
   '/student/my-labs/': typeof AuthenticatedStudentMyLabsIndexLazyRoute
+  '/student/physics-lab/': typeof AuthenticatedStudentPhysicsLabIndexLazyRoute
   '/student/profile/': typeof AuthenticatedStudentProfileIndexLazyRoute
+  '/student/science-lab/': typeof AuthenticatedStudentScienceLabIndexLazyRoute
   '/student/transactions/': typeof AuthenticatedStudentTransactionsIndexLazyRoute
 }
 export interface FileRoutesByTo {
@@ -624,6 +734,7 @@ export interface FileRoutesByTo {
   '/settings': typeof AuthenticatedSettingsIndexRoute
   '/users': typeof AuthenticatedUsersIndexRoute
   '/audit-logs': typeof AuthenticatedAuditLogsIndexLazyRoute
+  '/chemistry-review': typeof AuthenticatedChemistryReviewIndexLazyRoute
   '/courses': typeof AuthenticatedCoursesIndexLazyRoute
   '/credits': typeof AuthenticatedCreditsIndexLazyRoute
   '/labs': typeof AuthenticatedLabsIndexLazyRoute
@@ -636,11 +747,15 @@ export interface FileRoutesByTo {
   '/admin/compute/rdp': typeof AuthenticatedAdminComputeRdpRoute
   '/student/academic-progress': typeof AuthenticatedStudentAcademicProgressIndexLazyRoute
   '/student/badges-achievements': typeof AuthenticatedStudentBadgesAchievementsIndexLazyRoute
+  '/student/chemistry': typeof AuthenticatedStudentChemistryIndexLazyRoute
   '/student/credit-wallet': typeof AuthenticatedStudentCreditWalletIndexLazyRoute
   '/student/dashboard': typeof AuthenticatedStudentDashboardIndexLazyRoute
   '/student/lab-catalogue': typeof AuthenticatedStudentLabCatalogueIndexLazyRoute
+  '/student/math-lab': typeof AuthenticatedStudentMathLabIndexLazyRoute
   '/student/my-labs': typeof AuthenticatedStudentMyLabsIndexLazyRoute
+  '/student/physics-lab': typeof AuthenticatedStudentPhysicsLabIndexLazyRoute
   '/student/profile': typeof AuthenticatedStudentProfileIndexLazyRoute
+  '/student/science-lab': typeof AuthenticatedStudentScienceLabIndexLazyRoute
   '/student/transactions': typeof AuthenticatedStudentTransactionsIndexLazyRoute
 }
 export interface FileRoutesById {
@@ -648,6 +763,7 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/login': typeof LoginRoute
   '/_authenticated/audit-logs': typeof AuthenticatedAuditLogsRouteRouteWithChildren
+  '/_authenticated/chemistry-review': typeof AuthenticatedChemistryReviewRouteRouteWithChildren
   '/_authenticated/courses': typeof AuthenticatedCoursesRouteRouteWithChildren
   '/_authenticated/credits': typeof AuthenticatedCreditsRouteRouteWithChildren
   '/_authenticated/labs': typeof AuthenticatedLabsRouteRouteWithChildren
@@ -671,11 +787,15 @@ export interface FileRoutesById {
   '/_authenticated/': typeof AuthenticatedIndexRoute
   '/_authenticated/student/academic-progress': typeof AuthenticatedStudentAcademicProgressRouteRouteWithChildren
   '/_authenticated/student/badges-achievements': typeof AuthenticatedStudentBadgesAchievementsRouteRouteWithChildren
+  '/_authenticated/student/chemistry': typeof AuthenticatedStudentChemistryRouteRouteWithChildren
   '/_authenticated/student/credit-wallet': typeof AuthenticatedStudentCreditWalletRouteRouteWithChildren
   '/_authenticated/student/dashboard': typeof AuthenticatedStudentDashboardRouteRouteWithChildren
   '/_authenticated/student/lab-catalogue': typeof AuthenticatedStudentLabCatalogueRouteRouteWithChildren
+  '/_authenticated/student/math-lab': typeof AuthenticatedStudentMathLabRouteRouteWithChildren
   '/_authenticated/student/my-labs': typeof AuthenticatedStudentMyLabsRouteRouteWithChildren
+  '/_authenticated/student/physics-lab': typeof AuthenticatedStudentPhysicsLabRouteRouteWithChildren
   '/_authenticated/student/profile': typeof AuthenticatedStudentProfileRouteRouteWithChildren
+  '/_authenticated/student/science-lab': typeof AuthenticatedStudentScienceLabRouteRouteWithChildren
   '/_authenticated/student/transactions': typeof AuthenticatedStudentTransactionsRouteRouteWithChildren
   '/_authenticated/courses/$courseId': typeof AuthenticatedCoursesCourseIdRoute
   '/_authenticated/errors/$error': typeof AuthenticatedErrorsErrorRoute
@@ -691,6 +811,7 @@ export interface FileRoutesById {
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
   '/_authenticated/users/': typeof AuthenticatedUsersIndexRoute
   '/_authenticated/audit-logs/': typeof AuthenticatedAuditLogsIndexLazyRoute
+  '/_authenticated/chemistry-review/': typeof AuthenticatedChemistryReviewIndexLazyRoute
   '/_authenticated/courses/': typeof AuthenticatedCoursesIndexLazyRoute
   '/_authenticated/credits/': typeof AuthenticatedCreditsIndexLazyRoute
   '/_authenticated/labs/': typeof AuthenticatedLabsIndexLazyRoute
@@ -703,11 +824,15 @@ export interface FileRoutesById {
   '/_authenticated/admin/compute/rdp': typeof AuthenticatedAdminComputeRdpRoute
   '/_authenticated/student/academic-progress/': typeof AuthenticatedStudentAcademicProgressIndexLazyRoute
   '/_authenticated/student/badges-achievements/': typeof AuthenticatedStudentBadgesAchievementsIndexLazyRoute
+  '/_authenticated/student/chemistry/': typeof AuthenticatedStudentChemistryIndexLazyRoute
   '/_authenticated/student/credit-wallet/': typeof AuthenticatedStudentCreditWalletIndexLazyRoute
   '/_authenticated/student/dashboard/': typeof AuthenticatedStudentDashboardIndexLazyRoute
   '/_authenticated/student/lab-catalogue/': typeof AuthenticatedStudentLabCatalogueIndexLazyRoute
+  '/_authenticated/student/math-lab/': typeof AuthenticatedStudentMathLabIndexLazyRoute
   '/_authenticated/student/my-labs/': typeof AuthenticatedStudentMyLabsIndexLazyRoute
+  '/_authenticated/student/physics-lab/': typeof AuthenticatedStudentPhysicsLabIndexLazyRoute
   '/_authenticated/student/profile/': typeof AuthenticatedStudentProfileIndexLazyRoute
+  '/_authenticated/student/science-lab/': typeof AuthenticatedStudentScienceLabIndexLazyRoute
   '/_authenticated/student/transactions/': typeof AuthenticatedStudentTransactionsIndexLazyRoute
 }
 export interface FileRouteTypes {
@@ -716,6 +841,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/audit-logs'
+    | '/chemistry-review'
     | '/courses'
     | '/credits'
     | '/labs'
@@ -738,11 +864,15 @@ export interface FileRouteTypes {
     | '/503'
     | '/student/academic-progress'
     | '/student/badges-achievements'
+    | '/student/chemistry'
     | '/student/credit-wallet'
     | '/student/dashboard'
     | '/student/lab-catalogue'
+    | '/student/math-lab'
     | '/student/my-labs'
+    | '/student/physics-lab'
     | '/student/profile'
+    | '/student/science-lab'
     | '/student/transactions'
     | '/courses/$courseId'
     | '/errors/$error'
@@ -758,6 +888,7 @@ export interface FileRouteTypes {
     | '/settings/'
     | '/users/'
     | '/audit-logs/'
+    | '/chemistry-review/'
     | '/courses/'
     | '/credits/'
     | '/labs/'
@@ -770,11 +901,15 @@ export interface FileRouteTypes {
     | '/admin/compute/rdp'
     | '/student/academic-progress/'
     | '/student/badges-achievements/'
+    | '/student/chemistry/'
     | '/student/credit-wallet/'
     | '/student/dashboard/'
     | '/student/lab-catalogue/'
+    | '/student/math-lab/'
     | '/student/my-labs/'
+    | '/student/physics-lab/'
     | '/student/profile/'
+    | '/student/science-lab/'
     | '/student/transactions/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -805,6 +940,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/users'
     | '/audit-logs'
+    | '/chemistry-review'
     | '/courses'
     | '/credits'
     | '/labs'
@@ -817,17 +953,22 @@ export interface FileRouteTypes {
     | '/admin/compute/rdp'
     | '/student/academic-progress'
     | '/student/badges-achievements'
+    | '/student/chemistry'
     | '/student/credit-wallet'
     | '/student/dashboard'
     | '/student/lab-catalogue'
+    | '/student/math-lab'
     | '/student/my-labs'
+    | '/student/physics-lab'
     | '/student/profile'
+    | '/student/science-lab'
     | '/student/transactions'
   id:
     | '__root__'
     | '/_authenticated'
     | '/login'
     | '/_authenticated/audit-logs'
+    | '/_authenticated/chemistry-review'
     | '/_authenticated/courses'
     | '/_authenticated/credits'
     | '/_authenticated/labs'
@@ -851,11 +992,15 @@ export interface FileRouteTypes {
     | '/_authenticated/'
     | '/_authenticated/student/academic-progress'
     | '/_authenticated/student/badges-achievements'
+    | '/_authenticated/student/chemistry'
     | '/_authenticated/student/credit-wallet'
     | '/_authenticated/student/dashboard'
     | '/_authenticated/student/lab-catalogue'
+    | '/_authenticated/student/math-lab'
     | '/_authenticated/student/my-labs'
+    | '/_authenticated/student/physics-lab'
     | '/_authenticated/student/profile'
+    | '/_authenticated/student/science-lab'
     | '/_authenticated/student/transactions'
     | '/_authenticated/courses/$courseId'
     | '/_authenticated/errors/$error'
@@ -871,6 +1016,7 @@ export interface FileRouteTypes {
     | '/_authenticated/settings/'
     | '/_authenticated/users/'
     | '/_authenticated/audit-logs/'
+    | '/_authenticated/chemistry-review/'
     | '/_authenticated/courses/'
     | '/_authenticated/credits/'
     | '/_authenticated/labs/'
@@ -883,11 +1029,15 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/compute/rdp'
     | '/_authenticated/student/academic-progress/'
     | '/_authenticated/student/badges-achievements/'
+    | '/_authenticated/student/chemistry/'
     | '/_authenticated/student/credit-wallet/'
     | '/_authenticated/student/dashboard/'
     | '/_authenticated/student/lab-catalogue/'
+    | '/_authenticated/student/math-lab/'
     | '/_authenticated/student/my-labs/'
+    | '/_authenticated/student/physics-lab/'
     | '/_authenticated/student/profile/'
+    | '/_authenticated/student/science-lab/'
     | '/_authenticated/student/transactions/'
   fileRoutesById: FileRoutesById
 }
@@ -909,13 +1059,6 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/_authenticated': {
-      id: '/_authenticated'
-      path: ''
-      fullPath: '/'
-      preLoaderRoute: typeof AuthenticatedRouteRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/login': {
       id: '/login'
       path: '/login'
@@ -923,81 +1066,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/(auth)/forgot-password': {
-      id: '/(auth)/forgot-password'
-      path: '/forgot-password'
-      fullPath: '/forgot-password'
-      preLoaderRoute: typeof authForgotPasswordRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(auth)/otp': {
-      id: '/(auth)/otp'
-      path: '/otp'
-      fullPath: '/otp'
-      preLoaderRoute: typeof authOtpRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(auth)/sign-in': {
-      id: '/(auth)/sign-in'
-      path: '/sign-in'
-      fullPath: '/sign-in'
-      preLoaderRoute: typeof authSignInRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(auth)/sign-in-2': {
-      id: '/(auth)/sign-in-2'
-      path: '/sign-in-2'
-      fullPath: '/sign-in-2'
-      preLoaderRoute: typeof authSignIn2RouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(auth)/sign-up': {
-      id: '/(auth)/sign-up'
-      path: '/sign-up'
-      fullPath: '/sign-up'
-      preLoaderRoute: typeof authSignUpRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(auth)/sso-callback': {
-      id: '/(auth)/sso-callback'
-      path: '/sso-callback'
-      fullPath: '/sso-callback'
-      preLoaderRoute: typeof authSsoCallbackRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(errors)/401': {
-      id: '/(errors)/401'
-      path: '/401'
-      fullPath: '/401'
-      preLoaderRoute: typeof errors401RouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(errors)/403': {
-      id: '/(errors)/403'
-      path: '/403'
-      fullPath: '/403'
-      preLoaderRoute: typeof errors403RouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(errors)/404': {
-      id: '/(errors)/404'
-      path: '/404'
-      fullPath: '/404'
-      preLoaderRoute: typeof errors404RouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(errors)/500': {
-      id: '/(errors)/500'
-      path: '/500'
-      fullPath: '/500'
-      preLoaderRoute: typeof errors500RouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(errors)/503': {
-      id: '/(errors)/503'
-      path: '/503'
-      fullPath: '/503'
-      preLoaderRoute: typeof errors503RouteImport
+    '/_authenticated': {
+      id: '/_authenticated'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof AuthenticatedRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authenticated/': {
@@ -1007,60 +1080,88 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/audit-logs': {
-      id: '/_authenticated/audit-logs'
-      path: '/audit-logs'
-      fullPath: '/audit-logs'
-      preLoaderRoute: typeof AuthenticatedAuditLogsRouteRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
+    '/(errors)/503': {
+      id: '/(errors)/503'
+      path: '/503'
+      fullPath: '/503'
+      preLoaderRoute: typeof errors503RouteImport
+      parentRoute: typeof rootRouteImport
     }
-    '/_authenticated/courses': {
-      id: '/_authenticated/courses'
-      path: '/courses'
-      fullPath: '/courses'
-      preLoaderRoute: typeof AuthenticatedCoursesRouteRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
+    '/(errors)/500': {
+      id: '/(errors)/500'
+      path: '/500'
+      fullPath: '/500'
+      preLoaderRoute: typeof errors500RouteImport
+      parentRoute: typeof rootRouteImport
     }
-    '/_authenticated/credits': {
-      id: '/_authenticated/credits'
-      path: '/credits'
-      fullPath: '/credits'
-      preLoaderRoute: typeof AuthenticatedCreditsRouteRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
+    '/(errors)/404': {
+      id: '/(errors)/404'
+      path: '/404'
+      fullPath: '/404'
+      preLoaderRoute: typeof errors404RouteImport
+      parentRoute: typeof rootRouteImport
     }
-    '/_authenticated/labs': {
-      id: '/_authenticated/labs'
-      path: '/labs'
-      fullPath: '/labs'
-      preLoaderRoute: typeof AuthenticatedLabsRouteRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
+    '/(errors)/403': {
+      id: '/(errors)/403'
+      path: '/403'
+      fullPath: '/403'
+      preLoaderRoute: typeof errors403RouteImport
+      parentRoute: typeof rootRouteImport
     }
-    '/_authenticated/programs': {
-      id: '/_authenticated/programs'
-      path: '/programs'
-      fullPath: '/programs'
-      preLoaderRoute: typeof AuthenticatedProgramsRouteRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
+    '/(errors)/401': {
+      id: '/(errors)/401'
+      path: '/401'
+      fullPath: '/401'
+      preLoaderRoute: typeof errors401RouteImport
+      parentRoute: typeof rootRouteImport
     }
-    '/_authenticated/reports': {
-      id: '/_authenticated/reports'
-      path: '/reports'
-      fullPath: '/reports'
-      preLoaderRoute: typeof AuthenticatedReportsRouteRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
+    '/(auth)/sso-callback': {
+      id: '/(auth)/sso-callback'
+      path: '/sso-callback'
+      fullPath: '/sso-callback'
+      preLoaderRoute: typeof authSsoCallbackRouteImport
+      parentRoute: typeof rootRouteImport
     }
-    '/_authenticated/semesters': {
-      id: '/_authenticated/semesters'
-      path: '/semesters'
-      fullPath: '/semesters'
-      preLoaderRoute: typeof AuthenticatedSemestersRouteRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
+    '/(auth)/sign-up': {
+      id: '/(auth)/sign-up'
+      path: '/sign-up'
+      fullPath: '/sign-up'
+      preLoaderRoute: typeof authSignUpRouteImport
+      parentRoute: typeof rootRouteImport
     }
-    '/_authenticated/sessions': {
-      id: '/_authenticated/sessions'
-      path: '/sessions'
-      fullPath: '/sessions'
-      preLoaderRoute: typeof AuthenticatedSessionsRouteRouteImport
+    '/(auth)/sign-in-2': {
+      id: '/(auth)/sign-in-2'
+      path: '/sign-in-2'
+      fullPath: '/sign-in-2'
+      preLoaderRoute: typeof authSignIn2RouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/(auth)/sign-in': {
+      id: '/(auth)/sign-in'
+      path: '/sign-in'
+      fullPath: '/sign-in'
+      preLoaderRoute: typeof authSignInRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/(auth)/otp': {
+      id: '/(auth)/otp'
+      path: '/otp'
+      fullPath: '/otp'
+      preLoaderRoute: typeof authOtpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/(auth)/forgot-password': {
+      id: '/(auth)/forgot-password'
+      path: '/forgot-password'
+      fullPath: '/forgot-password'
+      preLoaderRoute: typeof authForgotPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_authenticated/transactions': {
+      id: '/_authenticated/transactions'
+      path: '/transactions'
+      fullPath: '/transactions'
+      preLoaderRoute: typeof AuthenticatedTransactionsRouteRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/settings': {
@@ -1070,207 +1171,67 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsRouteRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/transactions': {
-      id: '/_authenticated/transactions'
-      path: '/transactions'
-      fullPath: '/transactions'
-      preLoaderRoute: typeof AuthenticatedTransactionsRouteRouteImport
+    '/_authenticated/sessions': {
+      id: '/_authenticated/sessions'
+      path: '/sessions'
+      fullPath: '/sessions'
+      preLoaderRoute: typeof AuthenticatedSessionsRouteRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/apps/': {
-      id: '/_authenticated/apps/'
-      path: '/apps'
-      fullPath: '/apps/'
-      preLoaderRoute: typeof AuthenticatedAppsIndexRouteImport
+    '/_authenticated/semesters': {
+      id: '/_authenticated/semesters'
+      path: '/semesters'
+      fullPath: '/semesters'
+      preLoaderRoute: typeof AuthenticatedSemestersRouteRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/audit-logs/': {
-      id: '/_authenticated/audit-logs/'
-      path: '/'
-      fullPath: '/audit-logs/'
-      preLoaderRoute: typeof AuthenticatedAuditLogsIndexLazyRouteImport
-      parentRoute: typeof AuthenticatedAuditLogsRouteRoute
-    }
-    '/_authenticated/chats/': {
-      id: '/_authenticated/chats/'
-      path: '/chats'
-      fullPath: '/chats/'
-      preLoaderRoute: typeof AuthenticatedChatsIndexRouteImport
+    '/_authenticated/reports': {
+      id: '/_authenticated/reports'
+      path: '/reports'
+      fullPath: '/reports'
+      preLoaderRoute: typeof AuthenticatedReportsRouteRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/courses/': {
-      id: '/_authenticated/courses/'
-      path: '/'
-      fullPath: '/courses/'
-      preLoaderRoute: typeof AuthenticatedCoursesIndexLazyRouteImport
-      parentRoute: typeof AuthenticatedCoursesRouteRoute
-    }
-    '/_authenticated/courses/$courseId': {
-      id: '/_authenticated/courses/$courseId'
-      path: '/$courseId'
-      fullPath: '/courses/$courseId'
-      preLoaderRoute: typeof AuthenticatedCoursesCourseIdRouteImport
-      parentRoute: typeof AuthenticatedCoursesRouteRoute
-    }
-    '/_authenticated/credits/': {
-      id: '/_authenticated/credits/'
-      path: '/'
-      fullPath: '/credits/'
-      preLoaderRoute: typeof AuthenticatedCreditsIndexLazyRouteImport
-      parentRoute: typeof AuthenticatedCreditsRouteRoute
-    }
-    '/_authenticated/errors/$error': {
-      id: '/_authenticated/errors/$error'
-      path: '/errors/$error'
-      fullPath: '/errors/$error'
-      preLoaderRoute: typeof AuthenticatedErrorsErrorRouteImport
+    '/_authenticated/programs': {
+      id: '/_authenticated/programs'
+      path: '/programs'
+      fullPath: '/programs'
+      preLoaderRoute: typeof AuthenticatedProgramsRouteRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/help-center/': {
-      id: '/_authenticated/help-center/'
-      path: '/help-center'
-      fullPath: '/help-center/'
-      preLoaderRoute: typeof AuthenticatedHelpCenterIndexRouteImport
+    '/_authenticated/labs': {
+      id: '/_authenticated/labs'
+      path: '/labs'
+      fullPath: '/labs'
+      preLoaderRoute: typeof AuthenticatedLabsRouteRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/labs/': {
-      id: '/_authenticated/labs/'
-      path: '/'
-      fullPath: '/labs/'
-      preLoaderRoute: typeof AuthenticatedLabsIndexLazyRouteImport
-      parentRoute: typeof AuthenticatedLabsRouteRoute
-    }
-    '/_authenticated/programs/': {
-      id: '/_authenticated/programs/'
-      path: '/'
-      fullPath: '/programs/'
-      preLoaderRoute: typeof AuthenticatedProgramsIndexLazyRouteImport
-      parentRoute: typeof AuthenticatedProgramsRouteRoute
-    }
-    '/_authenticated/programs/$programId': {
-      id: '/_authenticated/programs/$programId'
-      path: '/$programId'
-      fullPath: '/programs/$programId'
-      preLoaderRoute: typeof AuthenticatedProgramsProgramIdRouteImport
-      parentRoute: typeof AuthenticatedProgramsRouteRoute
-    }
-    '/_authenticated/reports/': {
-      id: '/_authenticated/reports/'
-      path: '/'
-      fullPath: '/reports/'
-      preLoaderRoute: typeof AuthenticatedReportsIndexLazyRouteImport
-      parentRoute: typeof AuthenticatedReportsRouteRoute
-    }
-    '/_authenticated/semesters/': {
-      id: '/_authenticated/semesters/'
-      path: '/'
-      fullPath: '/semesters/'
-      preLoaderRoute: typeof AuthenticatedSemestersIndexLazyRouteImport
-      parentRoute: typeof AuthenticatedSemestersRouteRoute
-    }
-    '/_authenticated/semesters/$semesterId': {
-      id: '/_authenticated/semesters/$semesterId'
-      path: '/$semesterId'
-      fullPath: '/semesters/$semesterId'
-      preLoaderRoute: typeof AuthenticatedSemestersSemesterIdRouteImport
-      parentRoute: typeof AuthenticatedSemestersRouteRoute
-    }
-    '/_authenticated/sessions/': {
-      id: '/_authenticated/sessions/'
-      path: '/'
-      fullPath: '/sessions/'
-      preLoaderRoute: typeof AuthenticatedSessionsIndexLazyRouteImport
-      parentRoute: typeof AuthenticatedSessionsRouteRoute
-    }
-    '/_authenticated/settings/': {
-      id: '/_authenticated/settings/'
-      path: '/'
-      fullPath: '/settings/'
-      preLoaderRoute: typeof AuthenticatedSettingsIndexRouteImport
-      parentRoute: typeof AuthenticatedSettingsRouteRoute
-    }
-    '/_authenticated/settings/account': {
-      id: '/_authenticated/settings/account'
-      path: '/account'
-      fullPath: '/settings/account'
-      preLoaderRoute: typeof AuthenticatedSettingsAccountRouteImport
-      parentRoute: typeof AuthenticatedSettingsRouteRoute
-    }
-    '/_authenticated/settings/appearance': {
-      id: '/_authenticated/settings/appearance'
-      path: '/appearance'
-      fullPath: '/settings/appearance'
-      preLoaderRoute: typeof AuthenticatedSettingsAppearanceRouteImport
-      parentRoute: typeof AuthenticatedSettingsRouteRoute
-    }
-    '/_authenticated/settings/display': {
-      id: '/_authenticated/settings/display'
-      path: '/display'
-      fullPath: '/settings/display'
-      preLoaderRoute: typeof AuthenticatedSettingsDisplayRouteImport
-      parentRoute: typeof AuthenticatedSettingsRouteRoute
-    }
-    '/_authenticated/settings/notifications': {
-      id: '/_authenticated/settings/notifications'
-      path: '/notifications'
-      fullPath: '/settings/notifications'
-      preLoaderRoute: typeof AuthenticatedSettingsNotificationsRouteImport
-      parentRoute: typeof AuthenticatedSettingsRouteRoute
-    }
-    '/_authenticated/student/academic-progress': {
-      id: '/_authenticated/student/academic-progress'
-      path: '/student/academic-progress'
-      fullPath: '/student/academic-progress'
-      preLoaderRoute: typeof AuthenticatedStudentAcademicProgressRouteRouteImport
+    '/_authenticated/credits': {
+      id: '/_authenticated/credits'
+      path: '/credits'
+      fullPath: '/credits'
+      preLoaderRoute: typeof AuthenticatedCreditsRouteRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/student/badges-achievements': {
-      id: '/_authenticated/student/badges-achievements'
-      path: '/student/badges-achievements'
-      fullPath: '/student/badges-achievements'
-      preLoaderRoute: typeof AuthenticatedStudentBadgesAchievementsRouteRouteImport
+    '/_authenticated/courses': {
+      id: '/_authenticated/courses'
+      path: '/courses'
+      fullPath: '/courses'
+      preLoaderRoute: typeof AuthenticatedCoursesRouteRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/student/credit-wallet': {
-      id: '/_authenticated/student/credit-wallet'
-      path: '/student/credit-wallet'
-      fullPath: '/student/credit-wallet'
-      preLoaderRoute: typeof AuthenticatedStudentCreditWalletRouteRouteImport
+    '/_authenticated/chemistry-review': {
+      id: '/_authenticated/chemistry-review'
+      path: '/chemistry-review'
+      fullPath: '/chemistry-review'
+      preLoaderRoute: typeof AuthenticatedChemistryReviewRouteRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/student/dashboard': {
-      id: '/_authenticated/student/dashboard'
-      path: '/student/dashboard'
-      fullPath: '/student/dashboard'
-      preLoaderRoute: typeof AuthenticatedStudentDashboardRouteRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/student/lab-catalogue': {
-      id: '/_authenticated/student/lab-catalogue'
-      path: '/student/lab-catalogue'
-      fullPath: '/student/lab-catalogue'
-      preLoaderRoute: typeof AuthenticatedStudentLabCatalogueRouteRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/student/my-labs': {
-      id: '/_authenticated/student/my-labs'
-      path: '/student/my-labs'
-      fullPath: '/student/my-labs'
-      preLoaderRoute: typeof AuthenticatedStudentMyLabsRouteRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/student/profile': {
-      id: '/_authenticated/student/profile'
-      path: '/student/profile'
-      fullPath: '/student/profile'
-      preLoaderRoute: typeof AuthenticatedStudentProfileRouteRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/student/transactions': {
-      id: '/_authenticated/student/transactions'
-      path: '/student/transactions'
-      fullPath: '/student/transactions'
-      preLoaderRoute: typeof AuthenticatedStudentTransactionsRouteRouteImport
+    '/_authenticated/audit-logs': {
+      id: '/_authenticated/audit-logs'
+      path: '/audit-logs'
+      fullPath: '/audit-logs'
+      preLoaderRoute: typeof AuthenticatedAuditLogsRouteRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/transactions/': {
@@ -1280,6 +1241,69 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedTransactionsIndexLazyRouteImport
       parentRoute: typeof AuthenticatedTransactionsRouteRoute
     }
+    '/_authenticated/sessions/': {
+      id: '/_authenticated/sessions/'
+      path: '/'
+      fullPath: '/sessions/'
+      preLoaderRoute: typeof AuthenticatedSessionsIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedSessionsRouteRoute
+    }
+    '/_authenticated/semesters/': {
+      id: '/_authenticated/semesters/'
+      path: '/'
+      fullPath: '/semesters/'
+      preLoaderRoute: typeof AuthenticatedSemestersIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedSemestersRouteRoute
+    }
+    '/_authenticated/reports/': {
+      id: '/_authenticated/reports/'
+      path: '/'
+      fullPath: '/reports/'
+      preLoaderRoute: typeof AuthenticatedReportsIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedReportsRouteRoute
+    }
+    '/_authenticated/programs/': {
+      id: '/_authenticated/programs/'
+      path: '/'
+      fullPath: '/programs/'
+      preLoaderRoute: typeof AuthenticatedProgramsIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedProgramsRouteRoute
+    }
+    '/_authenticated/labs/': {
+      id: '/_authenticated/labs/'
+      path: '/'
+      fullPath: '/labs/'
+      preLoaderRoute: typeof AuthenticatedLabsIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedLabsRouteRoute
+    }
+    '/_authenticated/credits/': {
+      id: '/_authenticated/credits/'
+      path: '/'
+      fullPath: '/credits/'
+      preLoaderRoute: typeof AuthenticatedCreditsIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedCreditsRouteRoute
+    }
+    '/_authenticated/courses/': {
+      id: '/_authenticated/courses/'
+      path: '/'
+      fullPath: '/courses/'
+      preLoaderRoute: typeof AuthenticatedCoursesIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedCoursesRouteRoute
+    }
+    '/_authenticated/chemistry-review/': {
+      id: '/_authenticated/chemistry-review/'
+      path: '/'
+      fullPath: '/chemistry-review/'
+      preLoaderRoute: typeof AuthenticatedChemistryReviewIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedChemistryReviewRouteRoute
+    }
+    '/_authenticated/audit-logs/': {
+      id: '/_authenticated/audit-logs/'
+      path: '/'
+      fullPath: '/audit-logs/'
+      preLoaderRoute: typeof AuthenticatedAuditLogsIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedAuditLogsRouteRoute
+    }
     '/_authenticated/users/': {
       id: '/_authenticated/users/'
       path: '/users'
@@ -1287,61 +1311,187 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUsersIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/admin/compute/aws': {
-      id: '/_authenticated/admin/compute/aws'
-      path: '/admin/compute/aws'
-      fullPath: '/admin/compute/aws'
-      preLoaderRoute: typeof AuthenticatedAdminComputeAwsRouteImport
+    '/_authenticated/settings/': {
+      id: '/_authenticated/settings/'
+      path: '/'
+      fullPath: '/settings/'
+      preLoaderRoute: typeof AuthenticatedSettingsIndexRouteImport
+      parentRoute: typeof AuthenticatedSettingsRouteRoute
+    }
+    '/_authenticated/help-center/': {
+      id: '/_authenticated/help-center/'
+      path: '/help-center'
+      fullPath: '/help-center/'
+      preLoaderRoute: typeof AuthenticatedHelpCenterIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/admin/compute/rdp': {
-      id: '/_authenticated/admin/compute/rdp'
-      path: '/admin/compute/rdp'
-      fullPath: '/admin/compute/rdp'
-      preLoaderRoute: typeof AuthenticatedAdminComputeRdpRouteImport
+    '/_authenticated/chats/': {
+      id: '/_authenticated/chats/'
+      path: '/chats'
+      fullPath: '/chats/'
+      preLoaderRoute: typeof AuthenticatedChatsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/student/academic-progress/': {
-      id: '/_authenticated/student/academic-progress/'
-      path: '/'
-      fullPath: '/student/academic-progress/'
-      preLoaderRoute: typeof AuthenticatedStudentAcademicProgressIndexLazyRouteImport
-      parentRoute: typeof AuthenticatedStudentAcademicProgressRouteRoute
+    '/_authenticated/apps/': {
+      id: '/_authenticated/apps/'
+      path: '/apps'
+      fullPath: '/apps/'
+      preLoaderRoute: typeof AuthenticatedAppsIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/student/badges-achievements/': {
-      id: '/_authenticated/student/badges-achievements/'
-      path: '/'
-      fullPath: '/student/badges-achievements/'
-      preLoaderRoute: typeof AuthenticatedStudentBadgesAchievementsIndexLazyRouteImport
-      parentRoute: typeof AuthenticatedStudentBadgesAchievementsRouteRoute
+    '/_authenticated/settings/notifications': {
+      id: '/_authenticated/settings/notifications'
+      path: '/notifications'
+      fullPath: '/settings/notifications'
+      preLoaderRoute: typeof AuthenticatedSettingsNotificationsRouteImport
+      parentRoute: typeof AuthenticatedSettingsRouteRoute
     }
-    '/_authenticated/student/credit-wallet/': {
-      id: '/_authenticated/student/credit-wallet/'
-      path: '/'
-      fullPath: '/student/credit-wallet/'
-      preLoaderRoute: typeof AuthenticatedStudentCreditWalletIndexLazyRouteImport
-      parentRoute: typeof AuthenticatedStudentCreditWalletRouteRoute
+    '/_authenticated/settings/display': {
+      id: '/_authenticated/settings/display'
+      path: '/display'
+      fullPath: '/settings/display'
+      preLoaderRoute: typeof AuthenticatedSettingsDisplayRouteImport
+      parentRoute: typeof AuthenticatedSettingsRouteRoute
     }
-    '/_authenticated/student/dashboard/': {
-      id: '/_authenticated/student/dashboard/'
-      path: '/'
-      fullPath: '/student/dashboard/'
-      preLoaderRoute: typeof AuthenticatedStudentDashboardIndexLazyRouteImport
-      parentRoute: typeof AuthenticatedStudentDashboardRouteRoute
+    '/_authenticated/settings/appearance': {
+      id: '/_authenticated/settings/appearance'
+      path: '/appearance'
+      fullPath: '/settings/appearance'
+      preLoaderRoute: typeof AuthenticatedSettingsAppearanceRouteImport
+      parentRoute: typeof AuthenticatedSettingsRouteRoute
     }
-    '/_authenticated/student/lab-catalogue/': {
-      id: '/_authenticated/student/lab-catalogue/'
-      path: '/'
-      fullPath: '/student/lab-catalogue/'
-      preLoaderRoute: typeof AuthenticatedStudentLabCatalogueIndexLazyRouteImport
-      parentRoute: typeof AuthenticatedStudentLabCatalogueRouteRoute
+    '/_authenticated/settings/account': {
+      id: '/_authenticated/settings/account'
+      path: '/account'
+      fullPath: '/settings/account'
+      preLoaderRoute: typeof AuthenticatedSettingsAccountRouteImport
+      parentRoute: typeof AuthenticatedSettingsRouteRoute
     }
-    '/_authenticated/student/my-labs/': {
-      id: '/_authenticated/student/my-labs/'
+    '/_authenticated/semesters/$semesterId': {
+      id: '/_authenticated/semesters/$semesterId'
+      path: '/$semesterId'
+      fullPath: '/semesters/$semesterId'
+      preLoaderRoute: typeof AuthenticatedSemestersSemesterIdRouteImport
+      parentRoute: typeof AuthenticatedSemestersRouteRoute
+    }
+    '/_authenticated/programs/$programId': {
+      id: '/_authenticated/programs/$programId'
+      path: '/$programId'
+      fullPath: '/programs/$programId'
+      preLoaderRoute: typeof AuthenticatedProgramsProgramIdRouteImport
+      parentRoute: typeof AuthenticatedProgramsRouteRoute
+    }
+    '/_authenticated/errors/$error': {
+      id: '/_authenticated/errors/$error'
+      path: '/errors/$error'
+      fullPath: '/errors/$error'
+      preLoaderRoute: typeof AuthenticatedErrorsErrorRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/courses/$courseId': {
+      id: '/_authenticated/courses/$courseId'
+      path: '/$courseId'
+      fullPath: '/courses/$courseId'
+      preLoaderRoute: typeof AuthenticatedCoursesCourseIdRouteImport
+      parentRoute: typeof AuthenticatedCoursesRouteRoute
+    }
+    '/_authenticated/student/transactions': {
+      id: '/_authenticated/student/transactions'
+      path: '/student/transactions'
+      fullPath: '/student/transactions'
+      preLoaderRoute: typeof AuthenticatedStudentTransactionsRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/student/science-lab': {
+      id: '/_authenticated/student/science-lab'
+      path: '/student/science-lab'
+      fullPath: '/student/science-lab'
+      preLoaderRoute: typeof AuthenticatedStudentScienceLabRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/student/profile': {
+      id: '/_authenticated/student/profile'
+      path: '/student/profile'
+      fullPath: '/student/profile'
+      preLoaderRoute: typeof AuthenticatedStudentProfileRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/student/physics-lab': {
+      id: '/_authenticated/student/physics-lab'
+      path: '/student/physics-lab'
+      fullPath: '/student/physics-lab'
+      preLoaderRoute: typeof AuthenticatedStudentPhysicsLabRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/student/my-labs': {
+      id: '/_authenticated/student/my-labs'
+      path: '/student/my-labs'
+      fullPath: '/student/my-labs'
+      preLoaderRoute: typeof AuthenticatedStudentMyLabsRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/student/math-lab': {
+      id: '/_authenticated/student/math-lab'
+      path: '/student/math-lab'
+      fullPath: '/student/math-lab'
+      preLoaderRoute: typeof AuthenticatedStudentMathLabRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/student/lab-catalogue': {
+      id: '/_authenticated/student/lab-catalogue'
+      path: '/student/lab-catalogue'
+      fullPath: '/student/lab-catalogue'
+      preLoaderRoute: typeof AuthenticatedStudentLabCatalogueRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/student/dashboard': {
+      id: '/_authenticated/student/dashboard'
+      path: '/student/dashboard'
+      fullPath: '/student/dashboard'
+      preLoaderRoute: typeof AuthenticatedStudentDashboardRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/student/credit-wallet': {
+      id: '/_authenticated/student/credit-wallet'
+      path: '/student/credit-wallet'
+      fullPath: '/student/credit-wallet'
+      preLoaderRoute: typeof AuthenticatedStudentCreditWalletRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/student/chemistry': {
+      id: '/_authenticated/student/chemistry'
+      path: '/student/chemistry'
+      fullPath: '/student/chemistry'
+      preLoaderRoute: typeof AuthenticatedStudentChemistryRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/student/badges-achievements': {
+      id: '/_authenticated/student/badges-achievements'
+      path: '/student/badges-achievements'
+      fullPath: '/student/badges-achievements'
+      preLoaderRoute: typeof AuthenticatedStudentBadgesAchievementsRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/student/academic-progress': {
+      id: '/_authenticated/student/academic-progress'
+      path: '/student/academic-progress'
+      fullPath: '/student/academic-progress'
+      preLoaderRoute: typeof AuthenticatedStudentAcademicProgressRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/student/transactions/': {
+      id: '/_authenticated/student/transactions/'
       path: '/'
-      fullPath: '/student/my-labs/'
-      preLoaderRoute: typeof AuthenticatedStudentMyLabsIndexLazyRouteImport
-      parentRoute: typeof AuthenticatedStudentMyLabsRouteRoute
+      fullPath: '/student/transactions/'
+      preLoaderRoute: typeof AuthenticatedStudentTransactionsIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedStudentTransactionsRouteRoute
+    }
+    '/_authenticated/student/science-lab/': {
+      id: '/_authenticated/student/science-lab/'
+      path: '/'
+      fullPath: '/student/science-lab/'
+      preLoaderRoute: typeof AuthenticatedStudentScienceLabIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedStudentScienceLabRouteRoute
     }
     '/_authenticated/student/profile/': {
       id: '/_authenticated/student/profile/'
@@ -1350,12 +1500,82 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedStudentProfileIndexLazyRouteImport
       parentRoute: typeof AuthenticatedStudentProfileRouteRoute
     }
-    '/_authenticated/student/transactions/': {
-      id: '/_authenticated/student/transactions/'
+    '/_authenticated/student/physics-lab/': {
+      id: '/_authenticated/student/physics-lab/'
       path: '/'
-      fullPath: '/student/transactions/'
-      preLoaderRoute: typeof AuthenticatedStudentTransactionsIndexLazyRouteImport
-      parentRoute: typeof AuthenticatedStudentTransactionsRouteRoute
+      fullPath: '/student/physics-lab/'
+      preLoaderRoute: typeof AuthenticatedStudentPhysicsLabIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedStudentPhysicsLabRouteRoute
+    }
+    '/_authenticated/student/my-labs/': {
+      id: '/_authenticated/student/my-labs/'
+      path: '/'
+      fullPath: '/student/my-labs/'
+      preLoaderRoute: typeof AuthenticatedStudentMyLabsIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedStudentMyLabsRouteRoute
+    }
+    '/_authenticated/student/math-lab/': {
+      id: '/_authenticated/student/math-lab/'
+      path: '/'
+      fullPath: '/student/math-lab/'
+      preLoaderRoute: typeof AuthenticatedStudentMathLabIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedStudentMathLabRouteRoute
+    }
+    '/_authenticated/student/lab-catalogue/': {
+      id: '/_authenticated/student/lab-catalogue/'
+      path: '/'
+      fullPath: '/student/lab-catalogue/'
+      preLoaderRoute: typeof AuthenticatedStudentLabCatalogueIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedStudentLabCatalogueRouteRoute
+    }
+    '/_authenticated/student/dashboard/': {
+      id: '/_authenticated/student/dashboard/'
+      path: '/'
+      fullPath: '/student/dashboard/'
+      preLoaderRoute: typeof AuthenticatedStudentDashboardIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedStudentDashboardRouteRoute
+    }
+    '/_authenticated/student/credit-wallet/': {
+      id: '/_authenticated/student/credit-wallet/'
+      path: '/'
+      fullPath: '/student/credit-wallet/'
+      preLoaderRoute: typeof AuthenticatedStudentCreditWalletIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedStudentCreditWalletRouteRoute
+    }
+    '/_authenticated/student/chemistry/': {
+      id: '/_authenticated/student/chemistry/'
+      path: '/'
+      fullPath: '/student/chemistry/'
+      preLoaderRoute: typeof AuthenticatedStudentChemistryIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedStudentChemistryRouteRoute
+    }
+    '/_authenticated/student/badges-achievements/': {
+      id: '/_authenticated/student/badges-achievements/'
+      path: '/'
+      fullPath: '/student/badges-achievements/'
+      preLoaderRoute: typeof AuthenticatedStudentBadgesAchievementsIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedStudentBadgesAchievementsRouteRoute
+    }
+    '/_authenticated/student/academic-progress/': {
+      id: '/_authenticated/student/academic-progress/'
+      path: '/'
+      fullPath: '/student/academic-progress/'
+      preLoaderRoute: typeof AuthenticatedStudentAcademicProgressIndexLazyRouteImport
+      parentRoute: typeof AuthenticatedStudentAcademicProgressRouteRoute
+    }
+    '/_authenticated/admin/compute/rdp': {
+      id: '/_authenticated/admin/compute/rdp'
+      path: '/admin/compute/rdp'
+      fullPath: '/admin/compute/rdp'
+      preLoaderRoute: typeof AuthenticatedAdminComputeRdpRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/admin/compute/aws': {
+      id: '/_authenticated/admin/compute/aws'
+      path: '/admin/compute/aws'
+      fullPath: '/admin/compute/aws'
+      preLoaderRoute: typeof AuthenticatedAdminComputeAwsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
     }
   }
 }
@@ -1372,6 +1592,21 @@ const AuthenticatedAuditLogsRouteRouteChildren: AuthenticatedAuditLogsRouteRoute
 const AuthenticatedAuditLogsRouteRouteWithChildren =
   AuthenticatedAuditLogsRouteRoute._addFileChildren(
     AuthenticatedAuditLogsRouteRouteChildren,
+  )
+
+interface AuthenticatedChemistryReviewRouteRouteChildren {
+  AuthenticatedChemistryReviewIndexLazyRoute: typeof AuthenticatedChemistryReviewIndexLazyRoute
+}
+
+const AuthenticatedChemistryReviewRouteRouteChildren: AuthenticatedChemistryReviewRouteRouteChildren =
+  {
+    AuthenticatedChemistryReviewIndexLazyRoute:
+      AuthenticatedChemistryReviewIndexLazyRoute,
+  }
+
+const AuthenticatedChemistryReviewRouteRouteWithChildren =
+  AuthenticatedChemistryReviewRouteRoute._addFileChildren(
+    AuthenticatedChemistryReviewRouteRouteChildren,
   )
 
 interface AuthenticatedCoursesRouteRouteChildren {
@@ -1547,6 +1782,21 @@ const AuthenticatedStudentBadgesAchievementsRouteRouteWithChildren =
     AuthenticatedStudentBadgesAchievementsRouteRouteChildren,
   )
 
+interface AuthenticatedStudentChemistryRouteRouteChildren {
+  AuthenticatedStudentChemistryIndexLazyRoute: typeof AuthenticatedStudentChemistryIndexLazyRoute
+}
+
+const AuthenticatedStudentChemistryRouteRouteChildren: AuthenticatedStudentChemistryRouteRouteChildren =
+  {
+    AuthenticatedStudentChemistryIndexLazyRoute:
+      AuthenticatedStudentChemistryIndexLazyRoute,
+  }
+
+const AuthenticatedStudentChemistryRouteRouteWithChildren =
+  AuthenticatedStudentChemistryRouteRoute._addFileChildren(
+    AuthenticatedStudentChemistryRouteRouteChildren,
+  )
+
 interface AuthenticatedStudentCreditWalletRouteRouteChildren {
   AuthenticatedStudentCreditWalletIndexLazyRoute: typeof AuthenticatedStudentCreditWalletIndexLazyRoute
 }
@@ -1592,6 +1842,21 @@ const AuthenticatedStudentLabCatalogueRouteRouteWithChildren =
     AuthenticatedStudentLabCatalogueRouteRouteChildren,
   )
 
+interface AuthenticatedStudentMathLabRouteRouteChildren {
+  AuthenticatedStudentMathLabIndexLazyRoute: typeof AuthenticatedStudentMathLabIndexLazyRoute
+}
+
+const AuthenticatedStudentMathLabRouteRouteChildren: AuthenticatedStudentMathLabRouteRouteChildren =
+  {
+    AuthenticatedStudentMathLabIndexLazyRoute:
+      AuthenticatedStudentMathLabIndexLazyRoute,
+  }
+
+const AuthenticatedStudentMathLabRouteRouteWithChildren =
+  AuthenticatedStudentMathLabRouteRoute._addFileChildren(
+    AuthenticatedStudentMathLabRouteRouteChildren,
+  )
+
 interface AuthenticatedStudentMyLabsRouteRouteChildren {
   AuthenticatedStudentMyLabsIndexLazyRoute: typeof AuthenticatedStudentMyLabsIndexLazyRoute
 }
@@ -1607,6 +1872,21 @@ const AuthenticatedStudentMyLabsRouteRouteWithChildren =
     AuthenticatedStudentMyLabsRouteRouteChildren,
   )
 
+interface AuthenticatedStudentPhysicsLabRouteRouteChildren {
+  AuthenticatedStudentPhysicsLabIndexLazyRoute: typeof AuthenticatedStudentPhysicsLabIndexLazyRoute
+}
+
+const AuthenticatedStudentPhysicsLabRouteRouteChildren: AuthenticatedStudentPhysicsLabRouteRouteChildren =
+  {
+    AuthenticatedStudentPhysicsLabIndexLazyRoute:
+      AuthenticatedStudentPhysicsLabIndexLazyRoute,
+  }
+
+const AuthenticatedStudentPhysicsLabRouteRouteWithChildren =
+  AuthenticatedStudentPhysicsLabRouteRoute._addFileChildren(
+    AuthenticatedStudentPhysicsLabRouteRouteChildren,
+  )
+
 interface AuthenticatedStudentProfileRouteRouteChildren {
   AuthenticatedStudentProfileIndexLazyRoute: typeof AuthenticatedStudentProfileIndexLazyRoute
 }
@@ -1620,6 +1900,21 @@ const AuthenticatedStudentProfileRouteRouteChildren: AuthenticatedStudentProfile
 const AuthenticatedStudentProfileRouteRouteWithChildren =
   AuthenticatedStudentProfileRouteRoute._addFileChildren(
     AuthenticatedStudentProfileRouteRouteChildren,
+  )
+
+interface AuthenticatedStudentScienceLabRouteRouteChildren {
+  AuthenticatedStudentScienceLabIndexLazyRoute: typeof AuthenticatedStudentScienceLabIndexLazyRoute
+}
+
+const AuthenticatedStudentScienceLabRouteRouteChildren: AuthenticatedStudentScienceLabRouteRouteChildren =
+  {
+    AuthenticatedStudentScienceLabIndexLazyRoute:
+      AuthenticatedStudentScienceLabIndexLazyRoute,
+  }
+
+const AuthenticatedStudentScienceLabRouteRouteWithChildren =
+  AuthenticatedStudentScienceLabRouteRoute._addFileChildren(
+    AuthenticatedStudentScienceLabRouteRouteChildren,
   )
 
 interface AuthenticatedStudentTransactionsRouteRouteChildren {
@@ -1639,6 +1934,7 @@ const AuthenticatedStudentTransactionsRouteRouteWithChildren =
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAuditLogsRouteRoute: typeof AuthenticatedAuditLogsRouteRouteWithChildren
+  AuthenticatedChemistryReviewRouteRoute: typeof AuthenticatedChemistryReviewRouteRouteWithChildren
   AuthenticatedCoursesRouteRoute: typeof AuthenticatedCoursesRouteRouteWithChildren
   AuthenticatedCreditsRouteRoute: typeof AuthenticatedCreditsRouteRouteWithChildren
   AuthenticatedLabsRouteRoute: typeof AuthenticatedLabsRouteRouteWithChildren
@@ -1651,11 +1947,15 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedIndexRoute: typeof AuthenticatedIndexRoute
   AuthenticatedStudentAcademicProgressRouteRoute: typeof AuthenticatedStudentAcademicProgressRouteRouteWithChildren
   AuthenticatedStudentBadgesAchievementsRouteRoute: typeof AuthenticatedStudentBadgesAchievementsRouteRouteWithChildren
+  AuthenticatedStudentChemistryRouteRoute: typeof AuthenticatedStudentChemistryRouteRouteWithChildren
   AuthenticatedStudentCreditWalletRouteRoute: typeof AuthenticatedStudentCreditWalletRouteRouteWithChildren
   AuthenticatedStudentDashboardRouteRoute: typeof AuthenticatedStudentDashboardRouteRouteWithChildren
   AuthenticatedStudentLabCatalogueRouteRoute: typeof AuthenticatedStudentLabCatalogueRouteRouteWithChildren
+  AuthenticatedStudentMathLabRouteRoute: typeof AuthenticatedStudentMathLabRouteRouteWithChildren
   AuthenticatedStudentMyLabsRouteRoute: typeof AuthenticatedStudentMyLabsRouteRouteWithChildren
+  AuthenticatedStudentPhysicsLabRouteRoute: typeof AuthenticatedStudentPhysicsLabRouteRouteWithChildren
   AuthenticatedStudentProfileRouteRoute: typeof AuthenticatedStudentProfileRouteRouteWithChildren
+  AuthenticatedStudentScienceLabRouteRoute: typeof AuthenticatedStudentScienceLabRouteRouteWithChildren
   AuthenticatedStudentTransactionsRouteRoute: typeof AuthenticatedStudentTransactionsRouteRouteWithChildren
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
   AuthenticatedAppsIndexRoute: typeof AuthenticatedAppsIndexRoute
@@ -1669,6 +1969,8 @@ interface AuthenticatedRouteRouteChildren {
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAuditLogsRouteRoute:
     AuthenticatedAuditLogsRouteRouteWithChildren,
+  AuthenticatedChemistryReviewRouteRoute:
+    AuthenticatedChemistryReviewRouteRouteWithChildren,
   AuthenticatedCoursesRouteRoute: AuthenticatedCoursesRouteRouteWithChildren,
   AuthenticatedCreditsRouteRoute: AuthenticatedCreditsRouteRouteWithChildren,
   AuthenticatedLabsRouteRoute: AuthenticatedLabsRouteRouteWithChildren,
@@ -1685,16 +1987,24 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
     AuthenticatedStudentAcademicProgressRouteRouteWithChildren,
   AuthenticatedStudentBadgesAchievementsRouteRoute:
     AuthenticatedStudentBadgesAchievementsRouteRouteWithChildren,
+  AuthenticatedStudentChemistryRouteRoute:
+    AuthenticatedStudentChemistryRouteRouteWithChildren,
   AuthenticatedStudentCreditWalletRouteRoute:
     AuthenticatedStudentCreditWalletRouteRouteWithChildren,
   AuthenticatedStudentDashboardRouteRoute:
     AuthenticatedStudentDashboardRouteRouteWithChildren,
   AuthenticatedStudentLabCatalogueRouteRoute:
     AuthenticatedStudentLabCatalogueRouteRouteWithChildren,
+  AuthenticatedStudentMathLabRouteRoute:
+    AuthenticatedStudentMathLabRouteRouteWithChildren,
   AuthenticatedStudentMyLabsRouteRoute:
     AuthenticatedStudentMyLabsRouteRouteWithChildren,
+  AuthenticatedStudentPhysicsLabRouteRoute:
+    AuthenticatedStudentPhysicsLabRouteRouteWithChildren,
   AuthenticatedStudentProfileRouteRoute:
     AuthenticatedStudentProfileRouteRouteWithChildren,
+  AuthenticatedStudentScienceLabRouteRoute:
+    AuthenticatedStudentScienceLabRouteRouteWithChildren,
   AuthenticatedStudentTransactionsRouteRoute:
     AuthenticatedStudentTransactionsRouteRouteWithChildren,
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,

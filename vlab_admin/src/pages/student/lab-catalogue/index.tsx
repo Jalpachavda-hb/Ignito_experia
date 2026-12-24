@@ -18,6 +18,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useNavigate } from '@tanstack/react-router';
 import type { Lab, LabCategory } from '../my-labs/types';
+import { getVirtualLabRoute } from '@/lib/virtual-labs';
 
 type CategoryTabValue = 'all' | number | 'uncategorized';
 type CatalogSortOption = 'default' | 'name-asc' | 'name-desc' | 'tokens-asc' | 'tokens-desc' | 'duration-asc';
@@ -239,8 +240,25 @@ export default function LabCatalogue() {
 
   const getLabId = (lab: any) => lab?.id || lab?.labId || lab?.LabId || lab?.labCode || lab?.LabCode || lab?._id || '';
 
-  const handlePurchaseCredit = (_lab?: any) => {
+  const handlePurchaseCredit = (lab?: any) => {
+    const kind = String(lab?.kind || '').toLowerCase();
+    const isBuiltInVirtual = kind === 'physics-virtual' || kind === 'chemistry-virtual' || kind === 'mathematics-virtual';
+    if (isBuiltInVirtual) {
+      const virtualRoute = getVirtualLabRoute(lab);
+      if (virtualRoute) {
+        navigate({ to: virtualRoute as any });
+        return;
+      }
+    }
     navigate({ to: '/student/credit-wallet' });
+  };
+
+  // FREE lab: no purchase. My Labs starts it (same launch flow as its own Start Lab button);
+  // the backend decides from the database whether the lab really is free.
+  const handleStartFreeLab = (lab?: Lab | null) => {
+    const labId = getLabId(lab);
+    if (!labId) return;
+    navigate({ to: '/student/my-labs', search: { startLab: String(labId) } as never });
   };
 
   const hasAnyActiveFilter =
@@ -571,6 +589,7 @@ export default function LabCatalogue() {
                             lab={lab}
                             isPopular={isPopular}
                             onPurchaseCredit={handlePurchaseCredit}
+                            onStartFree={handleStartFreeLab}
                             onDetails={() => setDetailsLab(lab)}
                           />
                         );
@@ -625,6 +644,11 @@ export default function LabCatalogue() {
           setDetailsLab(null);
           handlePurchaseCredit(lab);
         }}
+        onStart={detailsLab?.isFree ? () => {
+          const lab = detailsLab;
+          setDetailsLab(null);
+          handleStartFreeLab(lab);
+        } : undefined}
       />
     </>
   );
