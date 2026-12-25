@@ -212,7 +212,8 @@ test("a lab with no AccessType value behaves as PAID", async () => {
 
 test("PAID lab with tokens starts as before and is recorded PAID", async () => {
   reset();
-  wallets.set(walletKey("t1", "7", "java-lab"), { Id: 9, RemainingTokens: 30 });
+  // Wallets are stored and locked under the lab family key (lib/labIdentity.js).
+  wallets.set(walletKey("t1", "7", "java"), { Id: 9, RemainingTokens: 30 });
   const res = await sessions.sessionsStartHandler({ body: { labId: "java-lab" }, auth });
   assert.equal(res.body.allocatedCredits, 30);
   assert.equal(accessTypes.get(res.body.sessionId), "PAID");

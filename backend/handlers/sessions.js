@@ -4,6 +4,7 @@ import { HttpError, badRequest, forbidden, notFound, unauthorized } from "../lib
 import { canonicalLabType } from "../lib/labTypeMapper.js";
 import { getLabById, resolveLabAlias } from "../config/labs.js";
 import { getCatalogInfra } from "../services/labCatalog.js";
+import { canonicalLabKey } from "../lib/labIdentity.js";
 import { getExpectedReadySeconds } from "../config/labStartup.js";
 import { claimWarmTask, refillSoon } from "../services/warmPoolService.js";
 import labSessionRepository from "../repositories/LabSessionRepository.js";
@@ -257,20 +258,71 @@ export const sessionsStartHandler = async ({ body, auth }) => {
       throw badRequest("You already have an active lab session. Please stop or complete the current session before starting another lab.");
     }
 
+    // Lock the wallet for this lab. Course purchases are stored under the lab family
+    // (dotnet, dbms, ...) even when the card id is a catalog code.
+    const cleanLabId = canonicalLabKey(
+      labId,
+      `${lab?.title || ""} ${lab?.labCode || ""} ${body?.academicCtx?.courseCode || ""}`
+    );
     // FREE lab: the token wallet is neither read nor locked, nothing is checked or deducted.
-    // PAID lab: lock lab-specific token wallet FOR UPDATE (existing flow, unchanged).
-    let labWallet = isFreeLab ? null : await studentLabTokenWalletRepository.getWalletForUpdate(tenantId, userId, labId, auth?.email, connection);
+    let labWallet = isFreeLab ? null : await studentLabTokenWalletRepository.getWalletForUpdate(
+      tenantId,
+      userId,
+      cleanLabId || labId,
+      auth?.email,
+      connection
+    );
     let remainingTokens = Number(labWallet?.RemainingTokens || 0);
 
     const isAdmin = auth?.role?.includes('Super Admin') || auth?.role?.includes('Tenant Admin') || auth?.authType === 'ADMIN';
 
     if (!isFreeLab && !isAdmin && remainingTokens <= 0) {
-      // Course credit only for a lab the backend confirmed as university-assigned to this student.
-      const universityAccess = Boolean(preAccess?.access?.viaUniversity) && preAccess?.status === 'active';
+      // 1. Purchases that never reached the wallet (e.g. orders settled before the settlement fix).
+      // Credit only the shortfall between PURCHASE ledger rows and what the wallet already holds,
+      // so a student who has used up their tokens is NOT re-credited their old purchases.
+      const [tokenTxRows] = await connection.query(
+        `SELECT COALESCE(SUM(Tokens), 0) AS TotalTokens
+         FROM student_lab_token_transactions
+         WHERE StudentId = ?
+           AND TransactionType = 'PURCHASE'
+           AND (LOWER(LabId) = ? OR LOWER(LabId) = ? OR LOWER(REPLACE(REPLACE(LabId, 'lab-', ''), '-lab', '')) = ?)`,
+        [String(userId), cleanLabId, String(labId).toLowerCase(), cleanLabId]
+      ).catch(() => [[{ TotalTokens: 0 }]]);
+
+      const purchasedInLedger = Number(tokenTxRows?.[0]?.TotalTokens || 0);
+      const alreadyInWallet = Number(labWallet?.TotalPurchasedTokens || 0);
+      const missingPurchased = purchasedInLedger - alreadyInWallet;
+
+      if (missingPurchased > 0) {
+        try {
+          await studentLabTokenWalletRepository.creditWalletTokens(
+            tenantId || 'PLATFORM',
+            userId,
+            cleanLabId,
+            missingPurchased,
+            connection,
+            lab?.title || labId
+          );
+          labWallet = await studentLabTokenWalletRepository.getWalletForUpdate(
+            tenantId,
+            userId,
+            cleanLabId || labId,
+            auth?.email,
+            connection
+          );
+          remainingTokens = Number(labWallet?.RemainingTokens || 0);
+          console.log(`[sessionsStartHandler] Reconciled ${missingPurchased} purchased tokens for user ${userId}, lab ${cleanLabId}`);
+        } catch (syncErr) {
+          console.warn("[sessionsStartHandler] Failed auto-reconciling purchased tokens:", syncErr.message);
+        }
+      }
+
+      // 2. Course credit only for a lab the backend confirmed as university-assigned to this student.
+      // (Never from request-body academicCtx/practicalCredit: that let any student self-grant tokens.)
+      const universityAccess = remainingTokens <= 0 &&
+        Boolean(preAccess?.access?.viaUniversity) && preAccess?.status === 'active';
 
       if (universityAccess) {
-        const rawLabId = String(labId).toLowerCase().trim();
-        const cleanLabId = rawLabId.replace(/^lab-/, '').replace(/-lab$/, '');
         const mappedCourses = (preAccess.access.courses || []).join(',');
         const defaultCredit = (cleanLabId.includes('dbms') || mappedCourses.includes('4031')) ? 90 : ((cleanLabId.includes('dotnet') || mappedCourses.includes('4011')) ? 80 : 60);
         const practicalCredit = Number(preAccess.access.practicalCredit || defaultCredit);
@@ -286,7 +338,7 @@ export const sessionsStartHandler = async ({ body, auth }) => {
           );
         } catch (e) {}
 
-        labWallet = await studentLabTokenWalletRepository.getWalletForUpdate(tenantId, userId, labId, auth?.email, connection);
+        labWallet = await studentLabTokenWalletRepository.getWalletForUpdate(tenantId, userId, cleanLabId || labId, auth?.email, connection);
         remainingTokens = Number(labWallet?.RemainingTokens || practicalCredit);
       }
 
