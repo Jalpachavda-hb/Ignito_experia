@@ -2,11 +2,24 @@ import { labService } from "../services/LabService.js";
 import { labDetailsService } from "../services/LabDetailsService.js";
 import { ok, notFound, serverError, badRequest } from "../lib/apigw.js";
 
+const LAB_ACCESS_TYPES = ["PAID", "FREE"];
+
+/**
+ * Lab access type from the request: "PAID" | "FREE", undefined when not sent (create: PAID,
+ * update: keep the stored value), or null when the value is not one of the two.
+ */
+export const parseLabAccessType = (body) => {
+  const raw = body?.accessType ?? body?.labAccessType;
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  const value = String(raw).trim().toUpperCase();
+  return LAB_ACCESS_TYPES.includes(value) ? value : null;
+};
+
 const validateLabPayload = (body) => {
   const code = body.labCode || body.id;
   if (!code) return "labCode (or id) is required";
   if (!body.title) return "title is required";
-  if (!body.runtimeType) return "runtimeType is required";
+  if (parseLabAccessType(body) === null) return "accessType must be 'PAID' or 'FREE'";
   return null;
 };
 
@@ -53,6 +66,26 @@ export async function createLabHandler(req, res) {
       return res.status(400).json({ success: false, message: errorMsg });
     }
 
+    let resolvedCategoryId = undefined;
+    let resolvedCategoryName = body.category;
+    if (body.categoryId !== undefined) {
+      if (body.categoryId === null || body.categoryId === "") {
+        resolvedCategoryId = null;
+        resolvedCategoryName = null;
+      } else {
+        const catIdNum = Number(body.categoryId);
+        if (!Number.isInteger(catIdNum) || catIdNum <= 0) {
+          return res.status(400).json({ success: false, message: "Invalid categoryId" });
+        }
+        const catRow = await labService.findCategoryById(catIdNum);
+        if (!catRow) {
+          return res.status(400).json({ success: false, message: "Selected category does not exist" });
+        }
+        resolvedCategoryId = catRow.CategoryId;
+        resolvedCategoryName = catRow.CategoryName;
+      }
+    }
+
     const payload = {
       LabCode: body.labCode || body.id,
       Title: body.title,
@@ -62,15 +95,18 @@ export async function createLabHandler(req, res) {
         : (body.credits != null && body.credits !== "" 
             ? parseFloat(body.credits) 
             : (body.tokenCost != null && body.tokenCost !== "" ? parseFloat(body.tokenCost) : 100)),
-      Category: body.category,
+      Category: resolvedCategoryName,
+      CategoryId: resolvedCategoryId ?? null,
       Description: body.description,
       TaskDefinition: body.taskDefinition,
-      RuntimeType: body.runtimeType,
+      RuntimeType: String(body.runtimeType || "").trim() || "browser",
       RuntimePort: body.runtimePort != null && body.runtimePort !== "" ? parseInt(body.runtimePort, 10) : null,
       RuntimePath: body.runtimePath,
       ContainerApiEnabled: body.containerApiEnabled === "true" || body.containerApiEnabled === true || body.containerApiEnabled === 1,
       ContainerApiPort: body.containerApiPort != null && body.containerApiPort !== "" ? parseInt(body.containerApiPort, 10) : null,
       DisplayOrder: parseInt(body.displayOrder, 10) || 0,
+      // New labs are PAID unless the Owner chose FREE.
+      AccessType: parseLabAccessType(body) || "PAID",
       CreatedBy: req.auth?.ownerId,
     };
 
@@ -95,6 +131,26 @@ export async function updateLabHandler(req, res) {
       return res.status(400).json({ success: false, message: errorMsg });
     }
 
+    let resolvedCategoryId = undefined;
+    let resolvedCategoryName = body.category;
+    if (body.categoryId !== undefined) {
+      if (body.categoryId === null || body.categoryId === "") {
+        resolvedCategoryId = null;
+        resolvedCategoryName = null;
+      } else {
+        const catIdNum = Number(body.categoryId);
+        if (!Number.isInteger(catIdNum) || catIdNum <= 0) {
+          return res.status(400).json({ success: false, message: "Invalid categoryId" });
+        }
+        const catRow = await labService.findCategoryById(catIdNum);
+        if (!catRow) {
+          return res.status(400).json({ success: false, message: "Selected category does not exist" });
+        }
+        resolvedCategoryId = catRow.CategoryId;
+        resolvedCategoryName = catRow.CategoryName;
+      }
+    }
+
     const payload = {
       LabCode: body.labCode || body.id,
       Title: body.title,
@@ -106,16 +162,19 @@ export async function updateLabHandler(req, res) {
             ? parseFloat(body.credits) 
             : (body.tokenCost != null && body.tokenCost !== "" ? parseFloat(body.tokenCost) : 100)),
       Complexity: body.complexity,
-      Category: body.category,
+      Category: resolvedCategoryName,
+      CategoryId: resolvedCategoryId,
       // undefined = keep the stored short description (edited in the Lab Details section).
       Description: body.description === undefined ? undefined : body.description,
       TaskDefinition: body.taskDefinition,
-      RuntimeType: body.runtimeType,
+      RuntimeType: String(body.runtimeType || "").trim() || "browser",
       RuntimePort: body.runtimePort != null && body.runtimePort !== "" ? parseInt(body.runtimePort, 10) : null,
       RuntimePath: body.runtimePath,
       ContainerApiEnabled: body.containerApiEnabled === "true" || body.containerApiEnabled === true || body.containerApiEnabled === 1,
       ContainerApiPort: body.containerApiPort != null && body.containerApiPort !== "" ? parseInt(body.containerApiPort, 10) : null,
       DisplayOrder: parseInt(body.displayOrder, 10) || 0,
+      // undefined = keep the stored access type; PAID <-> FREE never touches price or runtime.
+      AccessType: parseLabAccessType(body),
       UpdatedBy: req.auth?.ownerId,
     };
 

@@ -1,38 +1,66 @@
 import pool from "../lib/mysql.js";
 
+const OWNER_LAB_SELECT = `
+  SELECT l.*,
+         c.CategoryName AS JoinedCategoryName,
+         c.Image AS CategoryImage,
+         c.DisplayOrder AS CategoryDisplayOrder,
+         c.IsActive AS CategoryIsActive
+  FROM \`ignito_experia_owner\`.\`labs\` l
+  LEFT JOIN \`ignito_experia_owner\`.\`lab_categories\` c ON l.CategoryId = c.CategoryId
+`;
+
 class LabRepository {
   async getAllAdmin(status) {
     try {
-      let sql = "SELECT * FROM `ignito_experia_owner`.`labs` WHERE 1=1";
+      let sql = `${OWNER_LAB_SELECT} WHERE 1=1`;
       const params = [];
       if (status === "active") {
-        sql += " AND `IsDeleted` = 0 AND `Status` = 'active'";
+        sql += " AND l.`IsDeleted` = 0 AND l.`Status` = 'active'";
       } else if (status === "inactive") {
-        sql += " AND `IsDeleted` = 0 AND `Status` = 'inactive'";
+        sql += " AND l.`IsDeleted` = 0 AND l.`Status` = 'inactive'";
       } else if (status === "deleted") {
-        sql += " AND `IsDeleted` = 1";
+        sql += " AND l.`IsDeleted` = 1";
       }
-      sql += " ORDER BY `DisplayOrder` ASC, `CreatedDate` DESC";
+      sql += " ORDER BY l.`DisplayOrder` ASC, l.`CreatedDate` DESC";
       const [rows] = await pool.query(sql, params);
       return rows;
     } catch (err) {
-      console.warn("[LabRepository] ignito_experia_owner query failed, falling back to local Labs table:", err.message);
+      // Fallback if lab_categories table does not exist yet
       try {
-        const [rows] = await pool.query("CALL sp_Lab_GetAll(?)", [status || null]);
-        return rows[0] || [];
-      } catch (localErr) {
-        console.error("[LabRepository] Local fallback failed:", localErr.message);
-        return [];
+        let sql = "SELECT * FROM `ignito_experia_owner`.`labs` WHERE 1=1";
+        const params = [];
+        if (status === "active") sql += " AND `IsDeleted` = 0 AND `Status` = 'active'";
+        else if (status === "inactive") sql += " AND `IsDeleted` = 0 AND `Status` = 'inactive'";
+        else if (status === "deleted") sql += " AND `IsDeleted` = 1";
+        sql += " ORDER BY `DisplayOrder` ASC, `CreatedDate` DESC";
+        const [rows] = await pool.query(sql, params);
+        return rows;
+      } catch (innerErr) {
+        console.warn("[LabRepository] ignito_experia_owner query failed, falling back to local Labs table:", innerErr.message);
+        try {
+          const [rows] = await pool.query("CALL sp_Lab_GetAll(?)", [status || null]);
+          return rows[0] || [];
+        } catch (localErr) {
+          console.error("[LabRepository] Local fallback failed:", localErr.message);
+          return [];
+        }
       }
     }
   }
 
   async getAllActive() {
     try {
-      const sql = "SELECT * FROM `ignito_experia_owner`.`labs` WHERE `IsDeleted` = 0 AND `Status` = 'active' ORDER BY `DisplayOrder` ASC, `CreatedDate` DESC";
+      const sql = `${OWNER_LAB_SELECT} WHERE l.\`IsDeleted\` = 0 AND l.\`Status\` = 'active' ORDER BY l.\`DisplayOrder\` ASC, l.\`CreatedDate\` DESC`;
       const [rows] = await pool.query(sql);
       if (rows && rows.length > 0) return rows;
-    } catch (err) {}
+    } catch (err) {
+      try {
+        const sql = "SELECT * FROM `ignito_experia_owner`.`labs` WHERE `IsDeleted` = 0 AND `Status` = 'active' ORDER BY `DisplayOrder` ASC, `CreatedDate` DESC";
+        const [rows] = await pool.query(sql);
+        if (rows && rows.length > 0) return rows;
+      } catch (_) {}
+    }
     try {
       const [rows] = await pool.query("SELECT * FROM Labs WHERE IsDeleted = 0 AND Status = 'active'");
       return rows || [];
@@ -51,14 +79,20 @@ class LabRepository {
     if (!variants.length) return { row: null, ownerReachable: false };
     let ownerReachable = false;
     try {
-      const row = await queryByVariants("`ignito_experia_owner`.`labs`", variants, labId);
+      let row;
+      try {
+        row = await queryByVariants(OWNER_LAB_SELECT, variants, labId, "l.");
+      } catch {
+        // lab_categories may not exist yet on an older owner database: read the lab without it.
+        row = await queryByVariants("SELECT * FROM `ignito_experia_owner`.`labs`", variants, labId);
+      }
       ownerReachable = true;
       if (row) return { row, ownerReachable };
     } catch {
       ownerReachable = false;
     }
     try {
-      const row = await queryByVariants("Labs", variants, labId);
+      const row = await queryByVariants("SELECT * FROM Labs", variants, labId);
       return { row, ownerReachable };
     } catch {
       return { row: null, ownerReachable };
@@ -113,19 +147,20 @@ function codeVariants(labId) {
   ].filter(Boolean))];
 }
 
-async function queryByVariants(table, variants, labId) {
+/** `select` is a full SELECT ... FROM; `col` is the labs alias prefix when it joins other tables. */
+async function queryByVariants(select, variants, labId, col = "") {
   const numeric = /^\d+$/.test(String(labId)) ? String(labId) : null;
   const placeholders = variants.map(() => "?").join(", ");
   const run = async (includeTitle) => {
     const params = [...variants];
     let titleSql = "";
     if (includeTitle) {
-      titleSql = ` OR Title IN (${placeholders})`;
+      titleSql = ` OR ${col}Title IN (${placeholders})`;
       params.push(...variants);
     }
     if (numeric != null) params.push(numeric);
     const [rows] = await pool.query(
-      `SELECT * FROM ${table} WHERE IsDeleted = 0 AND (LabCode IN (${placeholders})${titleSql}${numeric != null ? " OR LabId = ?" : ""}) LIMIT 1`,
+      `${select} WHERE ${col}IsDeleted = 0 AND (${col}LabCode IN (${placeholders})${titleSql}${numeric != null ? ` OR ${col}LabId = ?` : ""}) LIMIT 1`,
       params
     );
     return rows?.[0] || null;

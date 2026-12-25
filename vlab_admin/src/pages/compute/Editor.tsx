@@ -28,6 +28,17 @@ import { useMvcRuntime } from './useMvcRuntime';
 import { MvcOutputPanel } from './MvcOutputPanel';
 import { MvcFinalView } from './MvcFinalView';
 import { actionProgressLabel } from './mvcRuntime';
+import Terminal from './Terminal';
+import {
+  canonicalFrontendLabType,
+  detectLanguage,
+  getDefaultStarterContent,
+  getLabExtensionRules,
+  getMultiLanguageOptions,
+  isValidLabFileName,
+  resolveRunTarget,
+  supportsInteractiveConsoleStdin,
+} from './labLanguageConfig';
 
 export const PythonIcon = ({ className = "w-4 h-4 shrink-0" }: { className?: string }) => (
   <svg className={className} viewBox="0 0 110 110" fill="none">
@@ -59,101 +70,42 @@ registerLogoutCleanup(disposeAllMonacoModels);
 const OUTPUT_PRE_CLASS = 'font-mono text-xs sm:text-sm whitespace-pre-wrap wrap-anywhere leading-relaxed select-text m-0 font-normal';
 
 const getFileIcon = (fileName: string) => {
-  const ext = fileName.split('.').pop()?.toLowerCase();
+  const base = (fileName || '').split('/').pop()?.toLowerCase() || '';
+  if (base === 'dockerfile' || base.startsWith('dockerfile.')) {
+    return <TerminalIcon className="text-sky-500 w-4 h-4 shrink-0" />;
+  }
+  if (base === 'jenkinsfile' || base === 'makefile') {
+    return <Code2 className="text-amber-500 w-4 h-4 shrink-0" />;
+  }
+  const ext = base.includes('.') ? base.split('.').pop() : '';
   switch (ext) {
     case 'py': case 'ipynb': return <PythonIcon className="w-4 h-4 shrink-0" />;
     case 'csv': return <CsvIcon className="w-4 h-4 shrink-0" />;
     case 'txt': case 'md': case 'log': return <FileText className="text-slate-400 w-4 h-4 shrink-0" />;
-    case 'js': case 'jsx': return <Code2 className="text-[#F7DF1E] w-4 h-4 shrink-0" />;
+    case 'js': case 'jsx': case 'mjs': case 'cjs': return <Code2 className="text-[#F7DF1E] w-4 h-4 shrink-0" />;
+    case 'ts': case 'tsx': return <Code2 className="text-[#3178C6] w-4 h-4 shrink-0" />;
     case 'html': return <Code2 className="text-orange-500 w-4 h-4 shrink-0" />;
-    case 'css': return <Code2 className="text-blue-400 w-4 h-4 shrink-0" />;
+    case 'css': case 'scss': return <Code2 className="text-blue-400 w-4 h-4 shrink-0" />;
     case 'java': return <Code2 className="text-[#007396] w-4 h-4 shrink-0" />;
+    case 'c': case 'h': return <Code2 className="text-blue-600 w-4 h-4 shrink-0" />;
+    case 'cpp': case 'cc': case 'cxx': case 'hpp': return <Code2 className="text-indigo-500 w-4 h-4 shrink-0" />;
     case 'cs': return <Code2 className="text-[#68217A] w-4 h-4 shrink-0" />;
     case 'cshtml': return <Code2 className="text-[#512BD4] w-4 h-4 shrink-0" />;
+    case 'php': return <Code2 className="text-[#777BB4] w-4 h-4 shrink-0" />;
+    case 'dart': return <Code2 className="text-[#0175C2] w-4 h-4 shrink-0" />;
+    case 'r': return <LineChart className="text-[#276DC3] w-4 h-4 shrink-0" />;
+    case 'm': return <LineChart className="text-amber-600 w-4 h-4 shrink-0" />;
+    case 'sql': return <Database className="text-sky-600 w-4 h-4 shrink-0" />;
     case 'json': return <FileJson className="text-amber-500 w-4 h-4 shrink-0" />;
     case 'xml': return <Code2 className="text-orange-400 w-4 h-4 shrink-0" />;
-    case 'gradle': return <Code2 className="text-[#8F56E3] w-4 h-4 shrink-0" />;
-    case 'properties': return <FileText className="text-sky-500 w-4 h-4 shrink-0" />;
-    case 'sh': return <TerminalIcon className="text-emerald-500 w-4 h-4 shrink-0" />;
+    case 'yml': case 'yaml': return <FileText className="text-rose-400 w-4 h-4 shrink-0" />;
+    case 'tf': case 'tfvars': case 'hcl': return <Code2 className="text-violet-500 w-4 h-4 shrink-0" />;
+    case 'gradle': case 'groovy': return <Code2 className="text-[#8F56E3] w-4 h-4 shrink-0" />;
+    case 'properties': case 'ini': case 'conf': case 'cfg': case 'env': case 'dockerignore': return <FileText className="text-sky-500 w-4 h-4 shrink-0" />;
+    case 'sh': case 'bash': case 'zsh': case 'bats': return <TerminalIcon className="text-emerald-500 w-4 h-4 shrink-0" />;
     case 'parquet': case 'avro': case 'orc': return <Database className="text-emerald-700 w-4 h-4 shrink-0" />;
     default: return <File className="text-slate-400 w-4 h-4 shrink-0" />;
   }
-};
-
-const detectLanguage = (fileName: string) => {
-  const ext = fileName.split('.').pop()?.toLowerCase();
-  if (ext === 'py') return 'python';
-  if (ext === 'java') return 'java';
-  if (ext === 'cs') return 'csharp';
-  if (ext === 'cshtml') return 'razor';
-  if (ext === 'razor') return 'razor';
-  if (ext === 'html') return 'html';
-  if (ext === 'css') return 'css';
-  if (ext === 'csproj') return 'xml';
-  if (ext === 'html') return 'html';
-  if (ext === 'css') return 'css';
-  if (ext === 'js' || ext === 'jsx') return 'javascript';
-  if (ext === 'json') return 'json';
-  if (ext === 'md') return 'markdown';
-  if (ext === 'ipynb') return 'python';
-  if (ext === 'gradle') return 'groovy';
-  if (ext === 'properties') return 'properties';
-  if (ext === 'sh') return 'shell';
-  if (ext === 'xml') return 'xml';
-  return 'text';
-};
-
-const getLabExtensionRules = (labName: string, labId: string) => {
-  const name = (labName || '').toLowerCase();
-  const id = (labId || '').toLowerCase();
-
-  if (name.includes('agile') || id.includes('agile')) {
-    return {
-      courseName: 'Agile Methodology',
-      extensions: ['java']
-    };
-  }
-  if (
-    name.includes('big data') ||
-    id.includes('big-data') ||
-    name.includes('analytics') ||
-    id.includes('analytics') ||
-    name.includes('hadoop') ||
-    id.includes('hadoop')
-  ) {
-    return {
-      courseName: 'Big Data Analytics-I',
-      extensions: ['py', 'java', 'csv', 'txt', 'jar', 'xml', 'sh', 'json', 'log', 'parquet', 'avro', 'orc']
-    };
-  }
-  if (name.includes('mobile') || id.includes('mobile') || id.includes('android')) {
-    return {
-      courseName: 'Fundamental of Mobile',
-      extensions: ['java', 'kt', 'xml', 'gradle', 'properties', "sh", "json", "png", "jpg", "jpeg", "pro"]
-    };
-  }
-  if (name.includes('java') || id.includes('java')) {
-    return {
-      courseName: 'Java Development Lab',
-      extensions: ['java']
-    };
-  }
-  if (name.includes('python') || id.includes('python')) {
-    return {
-      courseName: 'Python Programming Lab',
-      extensions: ['py']
-    };
-  }
-  if (name.includes('.net') || id.includes('dotnet') || name.includes('csharp') || id.includes('csharp')) {
-    return {
-      courseName: 'Web Technology Using .NET',
-      extensions: ['cs', 'cshtml', 'razor', 'json', 'xml', 'csproj', 'sln', 'css', 'js', 'html', 'txt', 'config', 'props']
-    };
-  }
-  return {
-    courseName: labName || 'this Lab',
-    extensions: ['py', 'java', 'js', 'jsx', 'html', 'css', 'json', 'md', 'csv', 'txt', 'log', 'xml', 'parquet', 'avro', 'orc', 'sh', 'jar']
-  };
 };
 
 interface TreeNode {
@@ -220,17 +172,6 @@ greet(name)
 print("Program completed!")
 `;
 
-const DOTNET_CONSOLE_STARTER = `using System;
-
-class Program
-{
-    static void Main()
-    {
-        // Write your code here
-    }
-}
-`;
-
 const needsConsoleInput = (code: string) =>
   /Console\.ReadLine\s*\(/.test(code) ||
   /Console\.Read\s*\(/.test(code) ||
@@ -277,6 +218,29 @@ const extractConsoleOutput = (raw: string) => {
     res = (end === -1 ? body : body.slice(0, end)).replace(/^[\r\n]+/, '').trimEnd();
   }
   return cleanDotnetOutput(res);
+};
+
+// Ensure plot HTML inside the Plot tab iframe and Full Window tab can always scroll both vertically and horizontally.
+const normalizePlotHtml = (html: string) => {
+  let out = html
+    .replace(/overflow:\s*hidden\s*;/gi, 'overflow: auto;')
+    .replace(/html,\s*body\s*\{([^}]*?)height:\s*100%\s*;/gi, 'html, body {$1min-height: 100%;');
+
+  const isPlotly = /plotly-graph-div/i.test(out);
+  const hasMinWidth = /\.plotly-graph-div\s*\{[^}]*min-width\s*:/i.test(out);
+  const extraRules = [
+    'html, body { overflow: auto !important; }',
+    isPlotly && !hasMinWidth ? '.plotly-graph-div { width: 100% !important; min-width: 900px !important; }' : '',
+    '@media (max-width: 720px) { img { max-width: none !important; width: auto; margin: auto; } }',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const styleTag = `<style data-vlab-plot-scroll>${extraRules}</style>`;
+
+  if (!out.includes('data-vlab-plot-scroll')) {
+    out = /<\/head>/i.test(out) ? out.replace(/<\/head>/i, `${styleTag}</head>`) : `${styleTag}${out}`;
+  }
+  return out;
 };
 
 const isDotnetMvcPath = (filePath: string, content?: string) => {
@@ -482,7 +446,11 @@ const CloudEditor = ({
   useEffect(() => {
     activeFileIndexRef.current = activeFileIndex;
   }, [activeFileIndex]);
-  const [labId, setLabId] = useState('');
+  const [labId, setLabId] = useState(() => {
+    // @ts-ignore
+    const searchParams = new URLSearchParams(location.search);
+    return (searchParams.get('labId') || propSession?.labId || '').toLowerCase();
+  });
 
   const { labWallets, fetchStudentLabTokens } = useLabTokenStore();
   useEffect(() => {
@@ -516,8 +484,9 @@ const CloudEditor = ({
   }
 
   const labType = propSession?.labType || '';
-  const isAndroid = labType === 'android' || labId === 'android' || labId === 'mobile-app-lab';
-  const isDotnet = labType === 'dotnet' || labId === 'dotnet-lab' || labId.includes('dotnet');
+  const canonicalLab = canonicalFrontendLabType(labId, labType);
+  const isAndroid = canonicalLab === 'android' || canonicalLab === 'android-emulator';
+  const isDotnet = canonicalLab === 'dotnet';
   const isSelenium =
     labType === 'testing' ||
     labType === 'selenium' ||
@@ -527,7 +496,25 @@ const CloudEditor = ({
     labId.includes('selenium') ||
     (propSession?.labId || '').toLowerCase().includes('testing') ||
     (propSession?.labId || '').toLowerCase().includes('selenium');
-  const isJava = labType === 'java' || labId === 'java-lab' || labId.includes('java') || (propSession?.labId || '').toLowerCase().includes('java');
+  const isJava = canonicalLab === 'java';
+  const isTerminalTabSupported = Boolean(propSession?.sessionId);
+  const multiLangOptions = getMultiLanguageOptions(labId, labType);
+  const [selectedLang, setSelectedLang] = useState<string>('');
+
+  useEffect(() => {
+    if (!multiLangOptions || multiLangOptions.length === 0) {
+      if (selectedLang) setSelectedLang('');
+      return;
+    }
+    const active = activeFileIndex >= 0 ? files[activeFileIndex] : null;
+    const activeLang = active ? detectLanguage(active.name || '') : '';
+    const match = multiLangOptions.find((o) => o.value === activeLang);
+    if (match) {
+      if (selectedLang !== match.value) setSelectedLang(match.value);
+    } else if (!selectedLang || !multiLangOptions.some((o) => o.value === selectedLang)) {
+      setSelectedLang(multiLangOptions[0].value);
+    }
+  }, [activeFileIndex, files, labId, labType]);
 
   const [seleniumRunState, setSeleniumRunState] = useState<{
     status: 'IDLE' | 'STARTING' | 'CONNECTING' | 'RUNNING' | 'PASSED' | 'FAILED' | 'ERROR' | 'DISCONNECTED';
@@ -574,7 +561,8 @@ const CloudEditor = ({
   // Outcome of the last console Run: compiler diagnostics (build failure) and exit code.
   const [lastRun, setLastRun] = useState<{ outcome: RunOutcome; exitCode: number | null; diagnostics: RunDiagnostic[]; compiled: boolean } | null>(null);
   const outputScrollRef = useRef<HTMLDivElement>(null);
-  const [outputTab, setOutputTab] = useState<'output' | 'plot' | 'preview' | 'logs'>('output');
+  const [outputTab, setOutputTab] = useState<'output' | 'plot' | 'preview' | 'logs' | 'terminal'>('output');
+  const [hasOpenedTerminal, setHasOpenedTerminal] = useState(false);
   const [consoleInputValue, setConsoleInputValue] = useState('');
   const [outputWidth, setOutputWidth] = useState<number>(() => {
     try {
@@ -976,8 +964,18 @@ const CloudEditor = ({
                     if (!sessionId) return;
                     try {
                       setFiles((prev) => {
+                        const deletedActive =
+                          activeFileIndexRef.current >= 0 &&
+                          prev[activeFileIndexRef.current] &&
+                          (prev[activeFileIndexRef.current].path === file.path ||
+                            prev[activeFileIndexRef.current].path.startsWith(file.path + '/'));
                         const next = prev.filter((f) => f.path !== file.path && !f.path.startsWith(file.path + '/'));
                         filesRef.current = next;
+                        if (deletedActive) {
+                          setActiveFileIndex(next.length > 0 ? 0 : -1);
+                        } else if (activeFileIndexRef.current >= next.length) {
+                          setActiveFileIndex(next.length - 1);
+                        }
                         return next;
                       });
                       setOpenFilePaths((prev) => prev.filter((p) => p !== file.path && !p.startsWith(file.path + '/')));
@@ -1029,10 +1027,12 @@ const CloudEditor = ({
   const [dotnetBuildReady, setDotnetBuildReady] = useState(false);
   const isRunning = runningAction !== null;
   const [webPreviewCode, setWebPreviewCode] = useState('');
-  const [sessionId, setSessionId] = useState('');
-  useEffect(() => {
-    sessionIdRef.current = sessionId;
-  }, [sessionId]);
+  const [sessionId, setSessionId] = useState(() => {
+    // @ts-ignore
+    const searchParams = new URLSearchParams(location.search);
+    return propSession?.sessionId || searchParams.get('sessionId') || '';
+  });
+  sessionIdRef.current = sessionId;
 
   const getSaveQueue = () => {
     if (!saveQueueRef.current) {
@@ -1380,7 +1380,7 @@ const CloudEditor = ({
   const filesRetryRef = useRef<{ attempts: number; timer: ReturnType<typeof setTimeout> | null }>({ attempts: 0, timer: null });
   const notReadyChecksRef = useRef(0);
 
-  const prevSessionIdRef = useRef<string>('');
+  const prevSessionIdRef = useRef<string>(sessionId);
 
   const resetEditorState = () => {
     setFiles([]);
@@ -1522,7 +1522,7 @@ const CloudEditor = ({
         } else if (applied.length > 0 && (forceFresh || activeFileIndexRef.current < 0)) {
           // Auto-select starter file or first file so the editor and run button are immediately ready
           const preferredFileIdx = applied.findIndex((f: any) =>
-            /program\.cs|main\.(py|java|cs|js)|index\.html|app\.(py|js)|script\.(py|sh)/i.test(f.name)
+            /^(program\.cs|main\.(py|java|cs|c|cpp|dart|js|ts|php|r)|index\.(html|php|js|jsx|ts|tsx)|app\.(py|js|tsx?)|script\.(py|sh|r|m)|solution\.(cpp|py)|dockerfile|jenkinsfile|playbook\.ya?ml|main\.tf|workflow\.ya?ml|deployment\.ya?ml)$/i.test(f.name)
           );
           const targetIdx = preferredFileIdx >= 0 ? preferredFileIdx : 0;
           const targetFile = applied[targetIdx];
@@ -1541,20 +1541,23 @@ const CloudEditor = ({
       }
     } catch (caught) {
       if (!tracker.canApply(ticket)) return filesRef.current;
-      const err = caught as { message?: string; retryable?: boolean; status?: number };
+      const err = caught as { message?: string; retryable?: boolean; status?: number; payload?: { code?: string } };
       console.error('Refresh files error:', err);
       // Workspace still starting or briefly unreachable: retry with backoff. The retry is never
       // destructive (it used to re-run the initial "forceFresh" load and wipe typed code).
       // While a retry is scheduled the status stays "loading"; the error (with Retry) is shown
       // only when no retry is left. A failure is never shown as an empty workspace.
       const retry = filesRetryRef.current;
-      if ((err?.retryable || err?.status === 503 || err?.status === 504) && retry.attempts < 10) {
+      const isListFailed = err?.payload?.code === 'WORKSPACE_LIST_FAILED';
+      const maxAttempts = isListFailed ? 3 : 10;
+      if ((err?.retryable || err?.status === 503 || err?.status === 504) && retry.attempts < maxAttempts) {
         retry.attempts += 1;
         if (retry.timer) clearTimeout(retry.timer);
+        const delayMs = isListFailed ? 1000 * retry.attempts : Math.min(2000 * retry.attempts, 10000);
         retry.timer = setTimeout(() => {
           retry.timer = null;
           refreshFilesRef.current?.(false, false, relist);
-        }, Math.min(2000 * retry.attempts, 10000));
+        }, delayMs);
       } else {
         setFilesLoadError(err?.message || 'Could not load files.');
       }
@@ -2003,21 +2006,24 @@ const CloudEditor = ({
     setConsoleSession((prev) => (prev ? { ...prev, isRunning: true, error: null } : prev));
     setLastRun(null);
 
-    try {
-      const resolvedLabType = isDotnet
-        ? 'dotnet'
-        : isAndroid
-          ? 'android'
-          : isJava || activeFile?.language === 'java' || activeFile?.name?.endsWith('.java')
-            ? 'java'
-            : (labType || (labId?.includes('python') ? 'python' : labId || 'python'));
+    const consoleRunTarget = resolveRunTarget({
+      labId,
+      labType,
+      fileName: activeFile?.name,
+      fileLanguage: activeFile?.language,
+      selectedLanguage: selectedLang || undefined,
+      isAndroid,
+      isDotnet,
+      isSelenium: effectiveIsSelenium,
+    });
 
+    try {
       const response = await runFile(
         {
           path: activeFile!.path,
-          language: activeFile!.language || (isDotnet ? 'csharp' : isJava ? 'java' : 'python'),
+          language: consoleRunTarget.language,
           content: code,
-          labType: resolvedLabType,
+          labType: consoleRunTarget.resolvedLabType,
           dotnetSubtype: currentSubtype || (isMvcWorkspace(files) ? 'mvc' : 'console'),
           stdin,
         },
@@ -2039,13 +2045,7 @@ const CloudEditor = ({
       textOnly = textOnly.replace(/<!-- VLAB_PLOT_START -->[\s\S]*?<!-- VLAB_PLOT_END -->/g, '').replace(/^[\r\n]+/, '').trimEnd();
 
       const output = extractConsoleOutput(textOnly);
-      const cmdName = isDotnet
-        ? 'dotnet run'
-        : isAndroid
-          ? './build.sh'
-          : isJava || activeFile?.language === 'java' || activeFile?.name?.endsWith('.java')
-            ? `java ${activeFile?.name || 'Main.java'}`
-            : `python ${activeFile?.name || 'main.py'}`;
+      const cmdName = consoleRunTarget.commandText;
 
       const isInitialProbe = stdinLines.length === 0;
 
@@ -2125,13 +2125,7 @@ const CloudEditor = ({
     } catch (err: any) {
       if (suggestsSessionGone(err)) onSessionMaybeEnded?.();
       setLastRun({ outcome: 'error', exitCode: null, diagnostics: [], compiled: isDotnet });
-      const cmdName = isDotnet
-        ? 'dotnet run'
-        : isAndroid
-          ? './build.sh'
-          : isJava || activeFile?.language === 'java' || activeFile?.name?.endsWith('.java')
-            ? `java ${activeFile?.name || 'Main.java'}`
-            : `python ${activeFile?.name || 'main.py'}`;
+      const cmdName = consoleRunTarget.commandText;
       setConsoleSession((prev) =>
         prev
           ? {
@@ -2298,7 +2292,12 @@ const CloudEditor = ({
     const code = editorRef.current ? editorRef.current.getValue() : (activeFile?.content || '');
 
     const isConsoleInteractive =
-      !isDotnetBuildMode && !dotnetAction && currentSubtype !== 'mvc' && !isMvcWorkspace(files) && needsConsoleInput(code);
+      !isDotnetBuildMode &&
+      !dotnetAction &&
+      currentSubtype !== 'mvc' &&
+      !isMvcWorkspace(files) &&
+      supportsInteractiveConsoleStdin(activeFile?.language, activeFile?.name) &&
+      needsConsoleInput(code);
 
     if (isConsoleInteractive) {
       setOutputTab('output');
@@ -2323,14 +2322,18 @@ const CloudEditor = ({
 
     setConsoleSession(null);
 
-    const fileName = targetFile?.name || (isJava ? 'Main.java' : 'main.py');
-    const commandText = isAndroid
-      ? './build.sh'
-      : isDotnet
-        ? (dotnetAction === 'build' ? 'dotnet build' : 'dotnet run')
-        : isJava || targetFile?.language === 'java' || fileName.endsWith('.java')
-          ? `java ${fileName}`
-          : `python ${fileName}`;
+    const runTarget = resolveRunTarget({
+      labId,
+      labType,
+      fileName: targetFile?.name,
+      fileLanguage: targetFile?.language,
+      selectedLanguage: selectedLang || undefined,
+      isAndroid,
+      isDotnet,
+      isSelenium: effectiveIsSelenium,
+      dotnetAction,
+    });
+    const commandText = runTarget.commandText;
 
     setTerminalOutput({
       command: commandText,
@@ -2346,20 +2349,10 @@ const CloudEditor = ({
 
       const editorCode = currentCode || (editorRef.current ? editorRef.current.getValue() : (targetFile?.content || ''));
 
-      const resolvedLabType = isAndroid
-        ? 'android'
-        : isDotnet
-          ? 'dotnet'
-          : effectiveIsSelenium
-            ? 'testing'
-            : isJava || targetFile?.language === 'java' || targetFile?.name?.endsWith('.java')
-              ? 'java'
-              : (labType || (labId?.includes('python') ? 'python' : labId || 'python'));
-
       const effectiveDotnetSubtype = currentSubtype || (isMvcWorkspace(files) ? 'mvc' : 'console');
 
       const runPayload = isAndroid
-        ? { path: '/workspace/build.sh', language: 'shell', content: '', labType: 'android' }
+        ? { path: '/workspace/build.sh', language: 'shell', content: '', labType: runTarget.resolvedLabType }
         : isDotnet
           ? {
             path: targetFile?.path,
@@ -2371,9 +2364,9 @@ const CloudEditor = ({
           }
           : {
             path: targetFile?.path,
-            language: targetFile?.language || (isJava ? 'java' : 'python'),
+            language: runTarget.language,
             content: editorCode,
-            labType: resolvedLabType,
+            labType: runTarget.resolvedLabType,
           };
 
       const response = await runFile(runPayload, sessionId);
@@ -2381,7 +2374,14 @@ const CloudEditor = ({
       if (response) {
         const runSuccess = Boolean(response.success || response.status === 'COMPLETED');
         const rawOutput = cleanDotnetOutput(response.output != null ? String(response.output) : '');
-        const rawError = cleanDotnetOutput(response.error || response.runtimeError || response.syntaxError || '');
+        const rawError = cleanDotnetOutput(
+          [response.error, response.syntaxError, response.runtimeError, response.stderr]
+            .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+            .reduce((acc, part) => {
+              const trimmed = part.trim();
+              return acc.includes(trimmed) ? acc : acc ? `${acc}\n${trimmed}` : trimmed;
+            }, '')
+        );
 
         // Extract plot HTML if present in response or output
         let plotHtml: string | null = response.plotHtml || null;
@@ -2708,12 +2708,18 @@ const CloudEditor = ({
     initializingSinceRef.current = null;
     notReadyChecksRef.current = 0;
     setFilesLoadError(null);
-    refreshFiles(false, false, false, { unshared: true });
+    refreshFiles(true, false, false, { unshared: true });
   };
 
   const handleAddFile = async (targetFolderPath?: string) => {
     if (!workspaceWritable) {
-      toast.info(sessionEnded ? 'The lab session has ended.' : 'Workspace files are still loading. You can create files once they are ready.');
+      toast.info(
+        sessionEnded
+          ? 'The lab session has ended.'
+          : workspaceStatus === 'error'
+            ? 'Could not load workspace files yet. Click Retry in the Files panel.'
+            : 'Workspace files are still loading. You can create files once they are ready.'
+      );
       return;
     }
     if (creatingFileRef.current) return;
@@ -2724,27 +2730,9 @@ const CloudEditor = ({
 
     const currentLab = labs.find(l => l.id === labId || l.name?.toLowerCase() === labId || l.title?.toLowerCase() === labId);
     const labName = currentLab?.name || currentLab?.title || '';
-    const rules = getLabExtensionRules(labName, labId);
-
-    let defaultExt = 'txt';
-    if (isJava) {
-      defaultExt = 'java';
-    } else if (rules.extensions.includes('py')) {
-      defaultExt = 'py';
-    } else if (rules.extensions.includes('java')) {
-      defaultExt = 'java';
-    } else if (rules.extensions.includes('cs')) {
-      defaultExt = 'cs';
-    } else if (rules.extensions.length > 0) {
-      defaultExt = rules.extensions[0];
-    }
-    const defaultName = isDotnet
-      ? 'Program.cs'
-      : isAndroid
-        ? 'MainActivity.java'
-        : (isJava || defaultExt === 'java')
-          ? 'Main.java'
-          : `script.${defaultExt}`;
+    const rules = getLabExtensionRules(labName, labId, labType);
+    const selectedLangOption = multiLangOptions?.find((o) => o.value === selectedLang);
+    const defaultName = selectedLangOption?.defaultFileName || rules.defaultFileName;
 
     const createIn = resolveCreateFolderPath(targetFolderPath);
     setSelectedFolderPath(createIn);
@@ -2753,31 +2741,23 @@ const CloudEditor = ({
     const fileName = window.prompt(`Create file in:\n${folderLabel}\n\nEnter file name:`, defaultName);
     if (!fileName) return;
 
-    const hasExtension = fileName.includes('.') && fileName.split('.').pop() !== '';
-    const ext = hasExtension ? fileName.split('.').pop()?.toLowerCase() || '' : '';
-    if (!hasExtension || !rules.extensions.includes(ext)) {
+    if (!isValidLabFileName(fileName, rules.extensions)) {
       toast.error(
         `Workspace Restriction: Invalid file extension. Only the following extensions are allowed for ${rules.courseName}: ${rules.extensions.map(e => `.${e}`).join(', ')}`
       );
       return;
     }
 
-    const javaClassName = fileName.replace(/\.java$/, '') || 'Main';
-    const javaStarter = `public class ${javaClassName} {\n    public static void main(String[] args) {\n        System.out.println("Hello, World!");\n    }\n}\n`;
-
+    const currentFiles = filesRef.current;
     const newFile = {
       name: fileName,
       path: `${createIn}/${fileName}`,
       type: 'file',
       language: detectLanguage(fileName),
-      content: isDotnet && fileName === 'Program.cs'
-        ? DOTNET_CONSOLE_STARTER
-        : (isJava || fileName.endsWith('.java'))
-          ? javaStarter
-          : '',
+      // Only pre-fill starter code for the first file in an empty workspace; additional files start blank.
+      content: currentFiles.length === 0 ? getDefaultStarterContent(fileName, { isDotnet }) : '',
     };
     if (sessionId) {
-      const currentFiles = filesRef.current;
       const existingIdx = currentFiles.findIndex(f => f.path === newFile.path);
       if (existingIdx !== -1) {
         // Never replace an existing file (and its saved code) with an empty one: open it instead.
@@ -2852,11 +2832,9 @@ const CloudEditor = ({
 
     const currentLab = labs.find(l => l.id === labId || l.name?.toLowerCase() === labId || l.title?.toLowerCase() === labId);
     const labName = currentLab?.name || currentLab?.title || '';
-    const rules = getLabExtensionRules(labName, labId);
+    const rules = getLabExtensionRules(labName, labId, labType);
 
-    const hasExtension = uploadName.includes('.') && uploadName.split('.').pop() !== '';
-    const fileExt = hasExtension ? uploadName.split('.').pop()?.toLowerCase() || '' : '';
-    if (!hasExtension || !rules.extensions.includes(fileExt)) {
+    if (!isValidLabFileName(uploadName, rules.extensions)) {
       toast.error(
         `Workspace Restriction: Invalid file extension. Only the following extensions are allowed for ${rules.courseName}: ${rules.extensions.map(e => `.${e}`).join(', ')}`
       );
@@ -2999,13 +2977,13 @@ const CloudEditor = ({
 
   const currentLab = labs.find(l => l.id === labId || l.name?.toLowerCase() === labId || l.title?.toLowerCase() === labId);
   const currentLabName = currentLab?.name || currentLab?.title || propSession?.labName || '';
-  const labRules = getLabExtensionRules(currentLabName, labId);
-  const isPythonLab = (labRules.courseName || '').toLowerCase().includes('python') || labId.toLowerCase().includes('python') || labType === 'python';
+  const labRules = getLabExtensionRules(currentLabName, labId, labType);
+  const isPythonLab = canonicalLab === 'python';
   const labTitle = isPythonLab
     ? 'Python Lab'
     : isDotnet
       ? `.NET ${currentSubtype === 'mvc' ? 'MVC' : 'Console'} Lab`
-      : (labRules.courseName || 'Virtual Lab');
+      : (currentLabName || labRules.courseName || 'Virtual Lab');
   const labSubtitle = isPythonLab
     ? 'Write, Run and Explore Python Programs'
     : isDotnet
@@ -3142,6 +3120,39 @@ const CloudEditor = ({
                 )}
                 <span>MVC</span>
               </button>
+            </div>
+          )}
+
+          {/* Multi-language selector for DSA / OOP labs */}
+          {!isDotnet && multiLangOptions && (
+            <div className="flex items-center gap-1.5 bg-slate-100/90 px-2.5 py-1 rounded-xl border border-slate-200/80 shadow-xs">
+              <Code2 size={13} className="text-slate-500 shrink-0" />
+              <select
+                aria-label="Compiler Language"
+                value={selectedLang || multiLangOptions[0].value}
+                onChange={(e) => {
+                  const nextLang = e.target.value;
+                  setSelectedLang(nextLang);
+                  const opt = multiLangOptions.find((o) => o.value === nextLang);
+                  const matchIdx = files.findIndex(
+                    (f: any) => f.type !== 'folder' && detectLanguage(f.name || '') === nextLang,
+                  );
+                  if (matchIdx >= 0) {
+                    const targetFile = files[matchIdx];
+                    setOpenFilePaths((prev) => (prev.includes(targetFile.path) ? prev : [...prev, targetFile.path]));
+                    selectFile(matchIdx, files);
+                  } else if (opt) {
+                    toast.info(`Selected ${opt.label}. Use + New File to create ${opt.defaultFileName}.`);
+                  }
+                }}
+                className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none cursor-pointer pr-1"
+              >
+                {multiLangOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
           )}
 
@@ -3402,8 +3413,9 @@ const CloudEditor = ({
 
                 <button
                   onClick={() => handleAddFile()}
-                  className="p-1 hover:bg-slate-200/70 rounded-md text-slate-500 hover:text-slate-800 transition-colors ml-1"
-                  title="New File"
+                  disabled={fileActionsDisabled}
+                  className="p-1 hover:bg-slate-200/70 rounded-md text-slate-500 hover:text-slate-800 transition-colors ml-1 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                  title={workspaceWritable ? 'New File' : 'Available once the workspace files have loaded'}
                 >
                   <Plus size={15} />
                 </button>
@@ -3641,6 +3653,22 @@ const CloudEditor = ({
                     </button>
                   )}
 
+                  {isTerminalTabSupported && (
+                    <button
+                      onClick={() => {
+                        setHasOpenedTerminal(true);
+                        setOutputTab('terminal');
+                        if (isOutputCollapsed) setIsOutputCollapsed(false);
+                      }}
+                      className={`border-b-2 h-full px-2 flex items-center gap-2 text-xs font-bold transition-colors -mb-[1px] cursor-pointer ${
+                        outputTab === 'terminal' ? 'border-rose-600 text-rose-600' : 'border-transparent text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      <TerminalIcon size={14} className={outputTab === 'terminal' ? 'text-rose-600' : 'text-slate-400'} />
+                      <span>Terminal</span>
+                    </button>
+                  )}
+
                   {isAndroid && (
                     <button
                       onClick={() => {
@@ -3661,7 +3689,7 @@ const CloudEditor = ({
                   {outputTab === 'plot' && terminalOutput.plotHtml && (
                     <button
                       onClick={() => {
-                        const blob = new Blob([terminalOutput.plotHtml!], { type: 'text/html' });
+                        const blob = new Blob([normalizePlotHtml(terminalOutput.plotHtml!)], { type: 'text/html' });
                         const url = URL.createObjectURL(blob);
                         window.open(url, '_blank');
                       }}
@@ -3684,13 +3712,16 @@ const CloudEditor = ({
                   <button
                     onClick={() => {
                       setTerminalOutput({
-                        command: isAndroid
-                          ? './build.sh'
-                          : isDotnet
-                            ? 'dotnet run'
-                            : isJava || activeFile?.language === 'java' || activeFile?.name?.endsWith('.java')
-                              ? `java ${activeFile?.name || 'Main.java'}`
-                              : `python ${activeFile?.name || 'main.py'}`,
+                        command: resolveRunTarget({
+                          labId,
+                          labType,
+                          fileName: activeFile?.name,
+                          fileLanguage: activeFile?.language,
+                          selectedLanguage: selectedLang || undefined,
+                          isAndroid,
+                          isDotnet,
+                          isSelenium: effectiveIsSelenium,
+                        }).commandText,
                         output: '',
                         plotHtml: null,
                         status: 'idle'
@@ -3739,12 +3770,17 @@ const CloudEditor = ({
                   large empty gap, double scrollbars and clipped output. Long lines wrap instead of
                   scrolling sideways; the program's own line breaks are kept. */}
               <div className="bg-[#131722] flex-1 min-h-0 flex flex-col rounded-b-2xl overflow-hidden font-mono text-xs sm:text-sm text-slate-100 select-text">
-                {outputTab === 'plot' && terminalOutput.plotHtml ? (
-                  <div className="flex-1 min-h-0 p-2">
-                    <div className="relative w-full h-full flex flex-col bg-white rounded-xl overflow-hidden shadow-inner">
+                {isTerminalTabSupported && hasOpenedTerminal && propSession && (
+                  <div className={outputTab === 'terminal' ? 'flex-1 min-h-0 relative flex flex-col' : 'hidden'}>
+                    <Terminal session={propSession} hideHeader={true} isActive={outputTab === 'terminal'} sessionEnded={sessionEnded} />
+                  </div>
+                )}
+                {outputTab === 'terminal' ? null : outputTab === 'plot' && terminalOutput.plotHtml ? (
+                  <div className="flex-1 min-h-0 p-2 flex flex-col">
+                    <div className="relative w-full flex-1 min-h-0 flex flex-col bg-white rounded-xl overflow-hidden shadow-inner">
                       <iframe
-                        srcDoc={terminalOutput.plotHtml}
-                        className="w-full h-full border-0 bg-white"
+                        srcDoc={normalizePlotHtml(terminalOutput.plotHtml)}
+                        className="w-full h-full flex-1 border-0 bg-white"
                         title="Interactive Plot"
                         sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
                       />
@@ -3768,7 +3804,16 @@ const CloudEditor = ({
                     <div ref={outputScrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 pt-3 pb-2">
                       {/* Command Prompt line */}
                       <div className="text-sky-400 font-semibold mb-1.5 font-mono wrap-anywhere">
-                        $ {terminalOutput.command || (isAndroid ? './build.sh' : isDotnet ? 'dotnet run' : (isJava || activeFile?.language === 'java' || activeFile?.name?.endsWith('.java')) ? `java ${activeFile?.name || 'Main.java'}` : `python ${activeFile?.name || 'main.py'}`)}
+                        $ {terminalOutput.command || resolveRunTarget({
+                          labId,
+                          labType,
+                          fileName: activeFile?.name,
+                          fileLanguage: activeFile?.language,
+                          selectedLanguage: selectedLang || undefined,
+                          isAndroid,
+                          isDotnet,
+                          isSelenium: effectiveIsSelenium,
+                        }).commandText}
                       </div>
 
                       {/* Interactive graph notification banner */}

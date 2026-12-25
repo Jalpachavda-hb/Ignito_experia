@@ -2,21 +2,26 @@ import React from 'react';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Clock, Database, Flame, CreditCard, MonitorPlay, BookOpen } from 'lucide-react';
+import { Clock, Database, Flame, CreditCard, MonitorPlay, BookOpen, Gift, ArrowRight } from 'lucide-react';
 import { Lab } from '../../my-labs/types';
+import { LabCatalogRibbon, LabLevelBadge } from '../../my-labs/components/lab-catalog-badges';
+import { getVirtualLabRoute } from '@/lib/virtual-labs';
 
 interface CatalogueLabCardProps {
   lab: Lab;
   isPopular?: boolean;
   onPurchaseCredit?: (lab: Lab) => void;
   onDetails?: (labId: string) => void;
+  /** FREE labs: Start Lab directly (no purchase). */
+  onStartFree?: (lab: Lab) => void;
 }
 
 export function CatalogueLabCard({ 
   lab, 
   isPopular, 
   onPurchaseCredit, 
-  onDetails 
+  onDetails,
+  onStartFree,
 }: CatalogueLabCardProps) {
   const labId = lab.id || lab.labId || lab.LabId || lab.labCode || lab.LabCode || lab._id || '';
   const name = lab.title || lab.name || 'Unnamed Lab';
@@ -24,10 +29,19 @@ export function CatalogueLabCard({
   const imageUrl = lab.logo || lab.image || lab.icon || null;
   const time = lab.durationMinutes || lab.duration || 60;
   const credits = lab.credits || 0;
+  const virtualRoute = getVirtualLabRoute(lab);
+  const kind = String((lab as any)?.kind || '').toLowerCase();
+  const isBuiltInVirtual = kind === 'physics-virtual' || kind === 'chemistry-virtual' || kind === 'mathematics-virtual';
+  const isPhysics = isBuiltInVirtual && virtualRoute === '/student/physics-lab';
+  const isChemistry = isBuiltInVirtual && virtualRoute === '/student/chemistry';
+  const isMathematics = isBuiltInVirtual && virtualRoute === '/student/math-lab';
+  // FREE lab set by the Owner (built-in virtual labs keep their own "Open ... Lab" button).
+  const isFree = Boolean(lab.isFree) && !isBuiltInVirtual;
+  const primaryAction = () => (isFree ? onStartFree?.(lab) : onPurchaseCredit?.(lab));
   
   return (
     <Card 
-      onClick={() => onPurchaseCredit?.(lab)}
+      onClick={primaryAction}
       className="group flex flex-col justify-between p-4 sm:p-5 bg-white hover:bg-slate-50/70 transition-all duration-300 border border-slate-200/70 hover:border-red-200 rounded-[20px] cursor-pointer h-full shadow-[0_2px_8px_rgb(0,0,0,0.04)] hover:shadow-[0_10px_25px_rgb(239,68,68,0.12)]"
     >
       <div className="space-y-4">
@@ -42,7 +56,14 @@ export function CatalogueLabCard({
           </div>
 
           <div className="flex-1 min-w-0">
-            <div className="flex items-center justify-between gap-2 mb-1">
+            <div className="flex flex-wrap items-center gap-1.5 mb-1">
+              {isFree && (
+                <Badge className="shrink-0 bg-emerald-500 text-white hover:bg-emerald-500 border-none shadow-sm flex items-center gap-1 font-extrabold tracking-wider px-2 py-0.5 text-[10px] whitespace-nowrap">
+                  <Gift className="w-3 h-3" /> FREE
+                </Badge>
+              )}
+              <LabCatalogRibbon lab={lab} />
+              <LabLevelBadge lab={lab} />
               {isPopular && (
                 <Badge className="shrink-0 bg-red-50 text-red-500 hover:bg-red-100 border-none shadow-sm flex items-center gap-1 font-semibold px-2 py-0.5 text-[10px] whitespace-nowrap">
                   <Flame className="w-3 h-3 fill-red-500 text-red-500" /> Popular
@@ -70,7 +91,7 @@ export function CatalogueLabCard({
           <div className="w-[1px] h-3 bg-slate-300 shrink-0"></div>
           <div className="flex items-center gap-1.5 whitespace-nowrap">
             <Database className="w-3.5 h-3.5 text-red-500 shrink-0" /> 
-            <span className="font-semibold text-slate-700">Tokens: {credits}</span>
+            <span className={isFree ? 'font-semibold text-emerald-700' : 'font-semibold text-slate-700'}>{isBuiltInVirtual ? 'Free Virtual Lab' : isFree ? 'Free Access – No Tokens Required' : `Tokens: ${credits}`}</span>
           </div>
         </div>
       </div>
@@ -81,12 +102,28 @@ export function CatalogueLabCard({
           variant="outline"
           onClick={(e) => {
             e.stopPropagation();
-            onPurchaseCredit?.(lab);
+            primaryAction();
           }}
-          className="w-full border-2 border-red-500/80 text-red-600 bg-red-50/20 hover:bg-red-600 hover:text-white font-bold text-xs sm:text-[13px] h-10 rounded-[12px] transition-all duration-300 flex items-center justify-center gap-2 shadow-none px-3"
+          className={isFree
+            ? "w-full border-2 border-emerald-500/80 text-emerald-700 bg-emerald-50/30 hover:bg-emerald-600 hover:text-white font-bold text-xs sm:text-[13px] h-10 rounded-[12px] transition-all duration-300 flex items-center justify-center gap-2 shadow-none px-3"
+            : "w-full border-2 border-red-500/80 text-red-600 bg-red-50/20 hover:bg-red-600 hover:text-white font-bold text-xs sm:text-[13px] h-10 rounded-[12px] transition-all duration-300 flex items-center justify-center gap-2 shadow-none px-3"}
         >
-          <CreditCard className="w-4 h-4 shrink-0" />
-          <span className="truncate">Purchase Tokens</span>
+          {isFree ? (
+            <>
+              <span className="truncate">Start Lab</span>
+              <ArrowRight className="w-4 h-4 shrink-0" />
+            </>
+          ) : isPhysics || isChemistry || isMathematics ? (
+            <>
+              <MonitorPlay className="w-4 h-4 shrink-0" />
+              <span className="truncate">{isChemistry ? 'Open Chemistry Lab' : isMathematics ? 'Open Mathematics Lab' : 'Open Physics Lab'}</span>
+            </>
+          ) : (
+            <>
+              <CreditCard className="w-4 h-4 shrink-0" />
+              <span className="truncate">Purchase Tokens</span>
+            </>
+          )}
         </Button>
         {onDetails && (
           <Button

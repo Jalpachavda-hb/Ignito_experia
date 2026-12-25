@@ -18,7 +18,9 @@
 
     /* Alias */
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@chemistry/*": ["../backend/chemistry/*"],
+      "@science/*": ["../backend/science/*"]
     },
 
     /* Linting */
@@ -28,5 +30,6 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts"]
 }

@@ -18,20 +18,36 @@ def _vlab_emit_html(html_str):
             sys.stdout.flush()
 
 # --- 1. PLOTLY HOOKS ---
-def _vlab_format_plotly_html(html):
+def _vlab_format_plotly_html(html, explicit_height=None, explicit_width=None):
     if not html:
         return ""
-    style = "<style>html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #ffffff; } .plotly-graph-div { width: 100% !important; height: 100% !important; min-height: 100% !important; }</style>"
+    min_w = max(int(explicit_width), 900) if explicit_width else 900
+    height_rule = f"min-height: {int(explicit_height)}px;" if explicit_height else "min-height: 100%;"
+    graph_css = f".plotly-graph-div {{ width: 100% !important; min-width: {min_w}px !important; {height_rule} }}"
+    style = f"<style>html, body {{ margin: 0; padding: 0; width: 100%; min-height: 100%; overflow: auto !important; background: #ffffff; }} {graph_css}</style>"
     if "</head>" in html:
         return html.replace("</head>", style + "</head>")
     return style + html
 
 def _vlab_fig_to_html(fig):
+    explicit_height = None
+    explicit_width = None
     try:
-        raw_html = fig.to_html(include_plotlyjs='cdn', full_html=True, config={'responsive': True}, default_width='100%', default_height='100%')
+        layout = getattr(fig, 'layout', None)
+        h = getattr(layout, 'height', None)
+        if isinstance(h, (int, float)) and h > 0:
+            explicit_height = int(h)
+        w = getattr(layout, 'width', None)
+        if isinstance(w, (int, float)) and w > 0:
+            explicit_width = int(w)
+    except Exception:
+        pass
+    default_height = f"{explicit_height}px" if explicit_height else "100%"
+    try:
+        raw_html = fig.to_html(include_plotlyjs='cdn', full_html=True, config={'responsive': True}, default_width='100%', default_height=default_height)
     except TypeError:
         raw_html = fig.to_html(include_plotlyjs='cdn', full_html=True, config={'responsive': True})
-    return _vlab_format_plotly_html(raw_html)
+    return _vlab_format_plotly_html(raw_html, explicit_height=explicit_height, explicit_width=explicit_width)
 
 def _vlab_fig_show(self, *args, **kwargs):
     self._vlab_shown = True
@@ -107,12 +123,17 @@ try:
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <style>
     html, body {{
-      margin: 0; padding: 0; width: 100%; height: 100%;
-      background: #ffffff; display: flex; justify-content: center; align-items: center; overflow: auto;
+      margin: 0; padding: 12px; box-sizing: border-box; width: 100%; min-height: 100%;
+      background: #ffffff; display: flex; justify-content: safe center; align-items: safe center; overflow: auto;
     }}
     img {{
-      max-width: 95%; max-height: 95%; object-fit: contain; border-radius: 8px;
+      margin: auto; max-width: 100%; height: auto; display: block; border-radius: 8px;
       box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+    }}
+    @media (max-width: 720px) {{
+      img {{
+        max-width: none; width: auto;
+      }}
     }}
   </style>
 </head>

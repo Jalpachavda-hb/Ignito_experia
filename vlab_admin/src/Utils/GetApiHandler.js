@@ -166,8 +166,20 @@ async function parseResponse(response) {
 }
 
 // GET API Handlers
-export const fetchLabs = async () => {
-  return executeRequest(API_PATHS.LABS.GET_LABS, { auth: true });
+export const fetchLabs = async (params) => {
+  return executeRequest(API_PATHS.LABS.GET_LABS, { params, auth: true });
+};
+
+export const fetchCategories = async (params) => {
+  return executeRequest(API_PATHS.CATEGORIES.LIST, { params, auth: true });
+};
+
+export const fetchCategoryCounts = async (params) => {
+  return executeRequest(API_PATHS.CATEGORIES.COUNTS, { params, auth: true });
+};
+
+export const fetchLabsByCategory = async (categoryId, params) => {
+  return executeRequest(API_PATHS.CATEGORIES.LABS(categoryId), { params, auth: true });
 };
 
 export const fetchSubLabs = async () => {

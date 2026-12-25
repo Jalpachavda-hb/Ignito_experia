@@ -49,6 +49,11 @@ export const API_PATHS = {
     GET_LAB_DETAILS: (labId) => `/labs/${labId}`,
     UPDATE_CREDITS: (labId) => `/labs/${labId}/credits`,
   },
+  CATEGORIES: {
+    LIST: '/categories',
+    COUNTS: '/categories/counts',
+    LABS: (categoryId) => `/categories/${encodeURIComponent(categoryId)}/labs`,
+  },
   LAB_SESSIONS: {
     START_SESSION: '/lab-sessions/start',
     GET_SESSION_STATUS: (sessionId) => `/lab-sessions/${sessionId}`,

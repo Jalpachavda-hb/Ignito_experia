@@ -30,6 +30,24 @@ CREATE TABLE IF NOT EXISTS `owner_users` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================================
+-- 2. Lab Categories Table
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `lab_categories` (
+    `CategoryId`   BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    `CategoryName` VARCHAR(150) NOT NULL UNIQUE,
+    `Description`  TEXT         NULL,
+    `Image`        VARCHAR(500) NULL,
+    `DisplayOrder` INT          NOT NULL DEFAULT 0,
+    `IsActive`     TINYINT(1)   NOT NULL DEFAULT 1,
+    `CreatedBy`    BIGINT       NULL,
+    `UpdatedBy`    BIGINT       NULL,
+    `CreatedAt`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `UpdatedAt`    DATETIME     NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+    INDEX `IDX_lab_categories_IsActive`     (`IsActive`),
+    INDEX `IDX_lab_categories_DisplayOrder` (`DisplayOrder`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ============================================================
 -- 3. Global Lab Catalog (Single Source of Truth)
 -- ============================================================
 CREATE TABLE IF NOT EXISTS `labs` (
@@ -42,6 +60,7 @@ CREATE TABLE IF NOT EXISTS `labs` (
     `BaseTokenPrice`     DECIMAL(10,2) NOT NULL DEFAULT 100.00,
     `Complexity`         VARCHAR(50),
     `Category`           VARCHAR(100),
+    `CategoryId`         BIGINT NULL,
     `Description`        LONGTEXT,
     `TaskDefinition`     VARCHAR(200),
     `RuntimeType`        VARCHAR(50)  DEFAULT 'ide',
@@ -60,7 +79,9 @@ CREATE TABLE IF NOT EXISTS `labs` (
     INDEX `IDX_labs_RuntimeType` (`RuntimeType`),
     INDEX `IDX_labs_Status`      (`Status`),
     INDEX `IDX_labs_Category`    (`Category`),
-    INDEX `IDX_labs_IsDeleted`   (`IsDeleted`)
+    INDEX `IDX_labs_CategoryId`  (`CategoryId`),
+    INDEX `IDX_labs_IsDeleted`   (`IsDeleted`),
+    CONSTRAINT `FK_labs_CategoryId` FOREIGN KEY (`CategoryId`) REFERENCES `lab_categories` (`CategoryId`) ON DELETE SET NULL ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================================
@@ -74,6 +95,7 @@ CREATE TABLE IF NOT EXISTS `runtime_types` (
 
 INSERT IGNORE INTO `runtime_types` (`Value`, `Label`) VALUES
     ('ide',        'IDE'),
+    ('web',        'Web / IDE'),
     ('terminal',   'Terminal'),
     ('jupyter',    'Jupyter Notebook');
 

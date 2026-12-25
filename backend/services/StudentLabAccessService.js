@@ -9,11 +9,14 @@
  *   - granted:    a student_lab_token_wallets row with no purchase and no current course
  *                 mapping (e.g. tokens provisioned at SSO or by an admin). The student holds
  *                 tokens for the lab, so it stays usable and is labelled honestly.
- * Catalog:        ignito_experia_owner.labs. Deleted labs never appear; inactive labs appear
+ *   - free:       an active catalog lab whose owner AccessType is FREE. Every student gets it,
+ *                 with no purchase, wallet or mapping row, and it never needs tokens.
+ * Catalog:       ignito_experia_owner.labs. Deleted labs never appear; inactive labs appear
  *                 only when the student already has access, marked inactive and not launchable.
  *
  * One entry per lab (keyed by the canonical lab key: LabCode without "lab-"/"-lab"), with the
- * set of sources kept internally and exposed as accessSource university|purchased|both|granted.
+ * set of sources kept internally and exposed as accessSource university|purchased|both|granted|free
+ * ("free" only when there is no other source; labAccessType/isFree say whether tokens are needed).
  */
 import pool from "../lib/mysql.js";
 import { loadStudentLmsContext, loadOwnedProgrammes } from "./lms/studentLmsContext.js";
@@ -21,6 +24,7 @@ import { lmsCourseService } from "./lms/LmsCourseService.js";
 import { collectSemesterNumbers } from "./lms/programmeNormalize.js";
 import { lmsResponseCache } from "./lms/LmsResponseCache.js";
 import { resolveLabAlias } from "../lib/labAliases.js";
+import { LAB_ACCESS_TYPES, isFreeAccessType } from "../lib/labAccessType.js";
 import { canonicalLabKey as familyLabKey } from "../lib/labIdentity.js";
 
 const ACCESS_TTL_SECONDS = Number(process.env.LAB_ACCESS_CACHE_TTL_SECONDS || 60);
@@ -54,12 +58,38 @@ export async function loadLabCatalog({ db = pool, force = false } = {}) {
   if (!force && catalogCache.rows && now - catalogCache.at < CATALOG_TTL_MS) return catalogCache.rows;
   if (catalogCache.pending) return catalogCache.pending;
   catalogCache.pending = (async () => {
-    const [rows] = await db.query(
-      `SELECT \`LabId\`, \`LabCode\`, \`Title\`, \`Subtitle\`, \`Semester\`, \`Logo\`, \`BaseTokenPrice\`, \`Complexity\`,
+    // Newest schema first. AccessType (owner 008) or lab_categories (owner 007) may not exist yet
+    // on an older owner database; then every lab is PAID, which is the existing behaviour.
+    const joinedSelect = (accessCol) =>
+      `SELECT l.\`LabId\`, l.\`LabCode\`, l.\`Title\`, l.\`Subtitle\`, l.\`Semester\`, l.\`Logo\`, l.\`BaseTokenPrice\`, ${accessCol}l.\`Complexity\`,
+              l.\`Category\`, l.\`CategoryId\`, l.\`Description\`, l.\`RuntimeType\`, l.\`DisplayOrder\`, l.\`Status\`, l.\`IsDeleted\`,
+              c.\`CategoryName\` AS \`JoinedCategoryName\`, c.\`Image\` AS \`CategoryImage\`,
+              c.\`DisplayOrder\` AS \`CategoryDisplayOrder\`, c.\`IsActive\` AS \`CategoryIsActive\`
+       FROM \`ignito_experia_owner\`.\`labs\` l
+       LEFT JOIN \`ignito_experia_owner\`.\`lab_categories\` c ON l.\`CategoryId\` = c.\`CategoryId\`
+       WHERE l.\`IsDeleted\` = 0`;
+    const plainSelect = (accessCol) =>
+      `SELECT \`LabId\`, \`LabCode\`, \`Title\`, \`Subtitle\`, \`Semester\`, \`Logo\`, \`BaseTokenPrice\`, ${accessCol}\`Complexity\`,
               \`Category\`, \`Description\`, \`RuntimeType\`, \`DisplayOrder\`, \`Status\`, \`IsDeleted\`
        FROM \`ignito_experia_owner\`.\`labs\`
-       WHERE \`IsDeleted\` = 0`
-    );
+       WHERE \`IsDeleted\` = 0`;
+    const attempts = [
+      joinedSelect("l.`AccessType`, "),
+      joinedSelect(""),
+      plainSelect("`AccessType`, "),
+      plainSelect(""),
+    ];
+    let rows;
+    let lastError;
+    for (const sql of attempts) {
+      try {
+        [rows] = await db.query(sql);
+        break;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    if (!rows) throw lastError;
     catalogCache = { at: Date.now(), rows, pending: null };
     return rows;
   })().catch((err) => {
@@ -81,6 +111,16 @@ export function findCatalogLab(rows, labRef) {
     if (lab) return lab;
   }
   return null;
+}
+
+/**
+ * Owner catalog row for a lab, read from the database now (not from the shared cache), so a
+ * Paid <-> Free change by the Owner applies to the very next lab start. Used to decide whether a
+ * start may skip the token check: the request body is never consulted. Null when unknown/deleted.
+ */
+export async function getCatalogLabFresh(labRef, { db = pool } = {}) {
+  const rows = await loadLabCatalog({ db, force: true });
+  return findCatalogLab(rows, labRef);
 }
 
 function indexCatalog(rows) {
@@ -219,17 +259,33 @@ export function mergeLabAccess({ catalog, universityRows = [], wallets = [], pur
     entry.totalTokens += Number(w.TotalPurchasedTokens) || 0;
     entry.consumedTokens += Number(w.ConsumedTokens) || 0;
   }
+  // FREE labs (owner AccessType) are open to every student without a purchase, wallet or
+  // mapping. Only active ones are added here; an inactive FREE lab still appears when the student
+  // already had access through another source, like any other inactive lab. A lab that is also
+  // purchased/assigned keeps a single entry (keyed by LabId), so nothing is listed twice.
+  for (const lab of catalog) {
+    if (!isFreeAccessType(lab.AccessType)) continue;
+    if (String(lab.Status || "").toLowerCase() !== "active") continue;
+    const entry = entryFor(lab.LabCode);
+    if (entry) entry.sources.add("free");
+  }
 
   const result = [];
   for (const entry of entries.values()) {
-    if (!entry.sources.size && entry.hasWallet) entry.sources.add("granted");
+    // Same rule as before ("no purchase and no mapping"); a FREE source does not hide it.
+    if (entry.hasWallet && !entry.sources.has("university") && !entry.sources.has("purchased")) entry.sources.add("granted");
     if (!entry.sources.size) continue;
     const { lab } = entry;
     const active = String(lab.Status || "").toLowerCase() === "active";
+    const isFree = isFreeAccessType(lab.AccessType);
     const university = entry.sources.has("university");
     const purchased = entry.sources.has("purchased");
-    const accessSource = university && purchased ? "both" : university ? "university" : purchased ? "purchased" : "granted";
+    const granted = entry.sources.has("granted");
+    const accessSource = university && purchased ? "both" : university ? "university" : purchased ? "purchased" : granted ? "granted" : "free";
     const hasTokens = entry.remainingTokens > 0;
+    const isCatActive = lab.CategoryId != null && lab.JoinedCategoryName != null && Boolean(lab.CategoryIsActive);
+    const categoryId = isCatActive ? Number(lab.CategoryId) : null;
+    const categoryName = isCatActive ? lab.JoinedCategoryName : null;
     result.push({
       id: lab.LabCode,
       labId: lab.LabCode,
@@ -239,11 +295,18 @@ export function mergeLabAccess({ catalog, universityRows = [], wallets = [], pur
       subtitle: lab.Subtitle || "",
       semester: lab.Semester || "",
       logo: lab.Logo || "",
-      category: lab.Category || "",
+      category: categoryName || lab.Category || "",
+      categoryId,
+      categoryName,
+      categoryImage: isCatActive ? (lab.CategoryImage || null) : null,
+      categoryDisplayOrder: isCatActive && lab.CategoryDisplayOrder != null ? Number(lab.CategoryDisplayOrder) : null,
       complexity: lab.Complexity || "",
       description: lab.Description || "",
       runtimeType: lab.RuntimeType || "",
       baseTokenPrice: lab.BaseTokenPrice != null ? Number(lab.BaseTokenPrice) : null,
+      // Named labAccessType: the student UI already uses accessType for university/personal.
+      labAccessType: isFree ? LAB_ACCESS_TYPES.FREE : LAB_ACCESS_TYPES.PAID,
+      isFree,
       displayOrder: Number(lab.DisplayOrder) || 0,
       status: active ? "active" : "inactive",
       access: {
@@ -251,15 +314,19 @@ export function mergeLabAccess({ catalog, universityRows = [], wallets = [], pur
         sources: [...entry.sources].sort(),
         viaUniversity: university,
         viaPurchase: purchased,
+        viaFree: isFree,
+        isFree,
         courses: [...entry.courses].sort(),
         practicalCredit: entry.practicalCredit,
+        // Wallet figures are reported unchanged (a FREE lab never touches the wallet).
         remainingTokens: entry.remainingTokens,
         totalTokens: entry.totalTokens,
         consumedTokens: entry.consumedTokens,
         hasTokens,
-        // A university lab without a wallet yet gets its course credit on first start.
-        canLaunch: active && (hasTokens || (university && !entry.hasWallet)),
-        needsTokens: active && !hasTokens && !(university && !entry.hasWallet),
+        // FREE: no tokens needed. Otherwise a university lab without a wallet yet gets its
+        // course credit on first start.
+        canLaunch: active && (isFree || hasTokens || (university && !entry.hasWallet)),
+        needsTokens: active && !isFree && !hasTokens && !(university && !entry.hasWallet),
       },
     });
   }

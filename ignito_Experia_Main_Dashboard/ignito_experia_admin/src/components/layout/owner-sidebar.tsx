@@ -1,12 +1,18 @@
-import { Link, useLocation } from '@tanstack/react-router'
+import { useEffect, useState } from 'react'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import {
-  BarChart3, Building2, CreditCard,
-  FlaskConical, LayoutDashboard, LogOut, Receipt, Settings,
+  Atom, BarChart3, Building2, ChevronRight, CreditCard,
+  FlaskConical, FolderTree, LayoutDashboard, LogOut, Receipt,
   TrendingUp, User, ChevronsUpDown
 } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
+import { useCategoriesQuery } from '@/features/lab-categories/data/api'
 import { toast } from 'sonner'
-import { useNavigate } from '@tanstack/react-router'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import {
   Sidebar,
   SidebarContent,
@@ -18,6 +24,9 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
   useSidebar
 } from '@/components/ui/sidebar'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -38,6 +47,10 @@ const NAV_ITEMS = [
       { icon: Building2, label: 'Universities', to: '/universities' },
       { icon: User, label: 'User Management', to: '/users' },
       { icon: FlaskConical, label: 'Lab Management', to: '/labs' },
+      { icon: Atom, label: 'Physics Lab 3D', to: '/physics' },
+      { icon: FolderTree, label: 'Lab Categories', to: '/lab-categories' },
+      { icon: Atom, label: 'Chemistry Lab', to: '/chemistry' },
+      { icon: Atom, label: '3D Science Lab', to: '/science-lab' },
       { icon: CreditCard, label: 'Token Management', to: '/credits' },
       { icon: Receipt, label: 'Transactions', to: '/transactions' },
       { icon: TrendingUp, label: 'Revenue & Analytics', to: '/revenue' },
@@ -53,11 +66,22 @@ const NAV_ITEMS = [
 ]
 
 export function OwnerSidebar() {
-  const { isMobile, state } = useSidebar()
+  const { isMobile } = useSidebar()
   const location = useLocation()
   const currentPath = location.pathname
+  const currentSearch = (location.search || {}) as { categoryId?: string | number }
+  const activeCategoryParam = currentSearch.categoryId != null ? String(currentSearch.categoryId) : ''
   const { user, logout } = useAuthStore()
   const navigate = useNavigate()
+  const { data: categoriesResponse } = useCategoriesQuery('all')
+  const categories = categoriesResponse?.categories || []
+  const uncategorizedCount = categoriesResponse?.uncategorizedCount || 0
+  const isOnLabs = currentPath.startsWith('/labs')
+  const [labsOpen, setLabsOpen] = useState(isOnLabs)
+
+  useEffect(() => {
+    if (isOnLabs) setLabsOpen(true)
+  }, [isOnLabs])
 
   const handleLogout = () => {
     logout()
@@ -87,6 +111,85 @@ export function OwnerSidebar() {
               {group.items.map((item) => {
                 const Icon = item.icon
                 const active = isActive(item.to)
+
+                if (item.to === '/labs') {
+                  return (
+                    <Collapsible
+                      key={item.to}
+                      asChild
+                      open={labsOpen}
+                      onOpenChange={setLabsOpen}
+                      className="group/collapsible"
+                    >
+                      <SidebarMenuItem>
+                        <CollapsibleTrigger asChild>
+                          <SidebarMenuButton
+                            isActive={isOnLabs}
+                            tooltip={item.label}
+                          >
+                            <Icon className="h-4 w-4 shrink-0" />
+                            <span>{item.label}</span>
+                            <ChevronRight className="ms-auto h-4 w-4 shrink-0 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90 group-data-[collapsible=icon]:hidden" />
+                          </SidebarMenuButton>
+                        </CollapsibleTrigger>
+                        <CollapsibleContent>
+                          <SidebarMenuSub>
+                            <SidebarMenuSubItem>
+                              <SidebarMenuSubButton
+                                asChild
+                                isActive={isOnLabs && !activeCategoryParam}
+                              >
+                                <Link to="/labs">
+                                  <span>All Labs</span>
+                                </Link>
+                              </SidebarMenuSubButton>
+                            </SidebarMenuSubItem>
+                            {categories.map((cat) => {
+                              const catIdStr = String(cat.categoryId)
+                              const isCatActive = isOnLabs && activeCategoryParam === catIdStr
+                              return (
+                                <SidebarMenuSubItem key={cat.categoryId}>
+                                  <SidebarMenuSubButton asChild isActive={isCatActive}>
+                                    <Link
+                                      to="/labs"
+                                      search={{ categoryId: catIdStr }}
+                                      className="flex items-center justify-between gap-2"
+                                    >
+                                      <span className="truncate">{cat.categoryName}</span>
+                                      <span className="ms-auto rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-muted-foreground">
+                                        {cat.labCount ?? 0}
+                                      </span>
+                                    </Link>
+                                  </SidebarMenuSubButton>
+                                </SidebarMenuSubItem>
+                              )
+                            })}
+                            {uncategorizedCount > 0 && (
+                              <SidebarMenuSubItem>
+                                <SidebarMenuSubButton
+                                  asChild
+                                  isActive={isOnLabs && activeCategoryParam === 'uncategorized'}
+                                >
+                                  <Link
+                                    to="/labs"
+                                    search={{ categoryId: 'uncategorized' }}
+                                    className="flex items-center justify-between gap-2"
+                                  >
+                                    <span className="truncate">Uncategorized</span>
+                                    <span className="ms-auto rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-muted-foreground">
+                                      {uncategorizedCount}
+                                    </span>
+                                  </Link>
+                                </SidebarMenuSubButton>
+                              </SidebarMenuSubItem>
+                            )}
+                          </SidebarMenuSub>
+                        </CollapsibleContent>
+                      </SidebarMenuItem>
+                    </Collapsible>
+                  )
+                }
+
                 return (
                   <SidebarMenuItem key={item.to}>
                     <SidebarMenuButton

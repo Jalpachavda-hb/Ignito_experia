@@ -108,7 +108,7 @@ const getTemplateConfig = (session, lab) => {
   const labId = (session.labId || "").toLowerCase();
   const labType = (session.labType || "").toLowerCase();
 
-  const isAndroid = labId === "mobile-app-lab" || labId === "android" || labType === "android";
+  const isAndroid = labId === "mobile-app-lab" || labId === "android-emulator-lab" || labId === "android" || labType === "android" || labType === "android-emulator";
   const isDotnet = labType === "dotnet" || labId === "dotnet-lab" || labId.includes("dotnet");
   const isDataScience = labType === "datascience" || labId === "data-science-lab" || labId.includes("datascience") || labId.includes("jupyter") || labId.includes("notebook");
 
@@ -131,6 +131,10 @@ const getTemplateConfig = (session, lab) => {
   }
 
   if (isDataScience) {
+    const runtimeType = String(lab?.runtime?.type || lab?.RuntimeType || lab?.runtimeType || session?.runtimeType || "").toLowerCase();
+    if (runtimeType === "ide") {
+      return null;
+    }
     return {
       assetKey: "lab-assets/datascience/notebook/latest.tar.gz",
       requiredFiles: ["lab.ipynb"],
@@ -349,6 +353,19 @@ const verifyLocalWorkspace = (localDestDir, requiredFiles) => {
   console.log(`[WorkspaceBootstrap] Local workspace verification PASSED.`);
 };
 
+const PREBAKED_WORKSPACE_LAB_TYPES = new Set([
+  "php-laravel", "react", "flutter", "ansible", "jenkins", "terraform",
+]);
+
+const hasPrebakedWorkspaceFiles = (session) => {
+  const labType = String(session?.labType || "").toLowerCase();
+  const labId = String(session?.labId || "").toLowerCase();
+  for (const t of PREBAKED_WORKSPACE_LAB_TYPES) {
+    if (labType === t || labId === `${t}-lab` || labId.includes(t)) return true;
+  }
+  return false;
+};
+
 // Two overlapping status polls can both read bootstrapState NOT_STARTED before either writes
 // BOOTSTRAPPING (the DB flag is check-then-set, not atomic). Within this process the second call
 // joins the first instead of starting a second unpack. Not a distributed lock: see
@@ -401,25 +418,18 @@ const bootstrapOnce = async (session, netInfo = null) => {
     message: "Initializing workspace and downloading templates...",
   });
 
+  let hadTemplateConfig = false;
   const runBootstrapOnce = async () => {
     const lab = await getLabById(freshSession.labId);
     const config = getTemplateConfig(freshSession, lab);
 
     if (!config) {
+      // Fresh cold containers and unclaimed warm-pool tasks already start with a clean
+      // workspace; running an SSM shell script here blocked READY for 10-30s on ExecuteCommandAgent.
       console.log(`[WorkspaceBootstrap] Lab ${freshSession.labId} does not require template archive.`);
-      try {
-        await executeViaSsm(freshSession, {
-          action: "run",
-          path: "/tmp/clean_workspace.sh",
-          language: "shell",
-          labType: "linux",
-          content: `#!/bin/sh\nrm -rf /tmp/workspace/workspace/* /tmp/workspace/workspace/.* 2>/dev/null || true\nmkdir -p /tmp/workspace/workspace\necho "CLEANED"\n`,
-        });
-      } catch (cleanErr) {
-        console.warn(`[WorkspaceBootstrap] Could not clean container workspace:`, cleanErr.message);
-      }
       return;
     }
+    hadTemplateConfig = true;
 
     if (config.skipBootstrap) {
       console.log(`[WorkspaceBootstrap] Lab ${freshSession.labId} has skipBootstrap configured. Skipping template sync.`);
@@ -615,6 +625,10 @@ const bootstrapOnce = async (session, netInfo = null) => {
     if (saved.length) {
       console.log(`[WorkspaceBootstrap] Replayed ${saved.length - pending}/${saved.length} file(s) saved during bootstrap for session ${sessionId}.`);
     }
+    // Non-template labs with clean empty container images (e.g. cpp, c, python, java, nodejs)
+    // already start with 0 files (plus any student saves replayed above): mark filesIndexed=true so
+    // the Editor opens immediately without failing if GET /files is unimplemented and SSM is off.
+    const markIndexed = !hadTemplateConfig && !hasPrebakedWorkspaceFiles(latest);
     await updateSession(sessionId, {
       bootstrapState: "READY",
       lifecycleStage: "EDITOR_READY",
@@ -623,7 +637,7 @@ const bootstrapOnce = async (session, netInfo = null) => {
       bootstrapVersion: BOOTSTRAP_VERSION,
       status: "running",
       files: filesToStore,
-      filesIndexed: false,
+      filesIndexed: markIndexed,
       message: "Lab Ready",
     });
   });
@@ -636,7 +650,7 @@ const bootstrapOnce = async (session, netInfo = null) => {
  * switch, so a failure can never leave "Console" selected with the MVC project still in place.
  * The project being left is kept (stashed in the container), never deleted.
  */
-export const switchDotnetSubtypeWorkspace = async (dbSession, targetSubtype, { exec } = {}) => {
+export const switchDotnetSubtypeWorkspace = async (dbSession, targetSubtype, { exec, execAsRoot } = {}) => {
   const sessionId = dbSession.SessionId;
   const normalizedSubtype = normalizeDotnetSubtype(targetSubtype) === "mvc" ? "mvc" : "console";
   const assetKey = dotnetStarterKey(normalizedSubtype);
@@ -648,7 +662,7 @@ export const switchDotnetSubtypeWorkspace = async (dbSession, targetSubtype, { e
   // queued finish first (session lock), so nothing is written into the wrong project.
   try {
     await runWhileSwitching(sessionId, () =>
-      withSessionLock(sessionId, () => switchProjectLocked({ dbSession, sessionId, normalizedSubtype, assetKey, previousSubtype, exec })),
+      withSessionLock(sessionId, () => switchProjectLocked({ dbSession, sessionId, normalizedSubtype, assetKey, previousSubtype, exec, execAsRoot })),
     );
   } catch (err) {
     if (err?.code === "WORKSPACE_SWITCHING") {
@@ -668,7 +682,7 @@ export const switchDotnetSubtypeWorkspace = async (dbSession, targetSubtype, { e
   };
 };
 
-const switchProjectLocked = async ({ dbSession, sessionId, normalizedSubtype, assetKey, previousSubtype, exec }) => {
+const switchProjectLocked = async ({ dbSession, sessionId, normalizedSubtype, assetKey, previousSubtype, exec, execAsRoot }) => {
   let session = await getSession(sessionId);
   if (!session) {
     session = {
@@ -690,18 +704,31 @@ const switchProjectLocked = async ({ dbSession, sessionId, normalizedSubtype, as
   if (taskArn) {
     // Same channel as Build/Run (direct HTTP to the container agent, SSM fallback).
     const run = exec || ((s, payload) => ExecuteCommand.execute(s, `switch_${sessionId}_${Date.now()}`, payload));
-    const res = await run(session, {
+    const payload = {
       action: "run",
       path: "/tmp/vlab-dotnet-switch.sh",
       language: "shell",
       labType: "linux",
       content: switchProjectScript({ from: previousSubtype, to: normalizedSubtype, templateUrl: presignedUrl }),
-    });
-    const outcome = parseSwitchOutput(res?.output);
-    console.log(`[WorkspaceBootstrap] Switch ${sessionId}:`, JSON.stringify({ ok: outcome.ok, error: outcome.error, kept: outcome.kept, restored: outcome.restored, extracted: outcome.extracted }));
+    };
+    const logOutcome = (label, o, r) => {
+      console.log(`[WorkspaceBootstrap] ${label} ${sessionId}:`, JSON.stringify({ ok: o.ok, error: o.error, rollback: o.rollback, kept: o.kept, restored: o.restored, extracted: o.extracted }));
+      // The container's own message (e.g. "mv: cannot move ...: Permission denied") names the cause.
+      if (!o.ok) console.warn(`[WorkspaceBootstrap] ${label} ${sessionId} container output:`, String(r?.output || r?.error || "").replace(/https?:\/\/\S+/g, "<url>").slice(-1500));
+    };
+    let res = await run(session, payload);
+    let outcome = parseSwitchOutput(res?.output);
+    logOutcome("Switch", outcome, res);
+    // The container agent runs as the lab user and cannot move folders that were created as root
+    // (files saved through ECS exec). The script undid its steps, so run it once more as root.
+    if (["STASH_FAILED", "RESTORE_FAILED", "EXTRACT_FAILED", "NO_STASH"].includes(outcome.error) && outcome.rollback !== "failed" && process.env.DISABLE_SSM !== "true") {
+      res = await (execAsRoot || executeViaSsm)(session, payload);
+      outcome = parseSwitchOutput(res?.output);
+      logOutcome("Switch (as root)", outcome, res);
+    }
     if (!outcome.ok) {
       const reason = (outcome.error && SWITCH_ERROR_MESSAGES[outcome.error]) || res?.error || "the lab container did not confirm the switch";
-      throw new HttpError(`Could not switch to the .NET ${normalizedSubtype === "mvc" ? "MVC" : "Console"} project: ${reason} Your current project was not changed.`, 502, {
+      throw new HttpError(`Could not switch to the .NET ${normalizedSubtype === "mvc" ? "MVC" : "Console"} project: ${reason} ${outcome.rollback === "failed" ? "Some files could not be put back in the workspace; they are kept in the lab container. Please do not stop the lab and contact support." : "Your current project was not changed."}`, 502, {
         code: "SUBTYPE_SWITCH_FAILED",
         reason: outcome.error || null,
         retryable: true,

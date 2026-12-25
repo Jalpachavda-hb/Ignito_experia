@@ -92,11 +92,16 @@ export const enrichLabWithCatalog = (lab) => {
   const entry = getCatalogEntry(lab.id);
   const level = entry?.level && levels[entry.level] ? entry.level : levelFromComplexity(lab.complexity);
   const levelInfo = levels[level] || DEFAULT_LEVELS.intermediate;
+  const uiType = entry?.ui?.type;
 
   return {
     ...lab,
     title: entry?.title || lab.title,
-    category: entry?.category || lab.category,
+    category: lab.categoryName || entry?.category || lab.category,
+    categoryId: lab.categoryId ?? null,
+    categoryName: lab.categoryName ?? null,
+    categoryImage: lab.categoryImage ?? null,
+    categoryDisplayOrder: lab.categoryDisplayOrder ?? null,
     durationMinutes: entry?.durationMinutes ?? lab.durationMinutes,
     level,
     levelLabel: levelInfo.label,
@@ -111,6 +116,24 @@ export const enrichLabWithCatalog = (lab) => {
     prerequisites: entry?.prerequisites || [],
     nextLabs: entry?.nextLabs || [],
     ui: entry?.ui || lab.ui || null,
+    ...(uiType
+      ? {
+          runtimeType: uiType,
+          runtime: {
+            ...(lab.runtime || {}),
+            type: uiType,
+            ...(entry.ui.port != null ? { port: entry.ui.port } : {}),
+            ...(entry.ui.path ? { path: entry.ui.path } : {}),
+            containerApi: {
+              ...(lab.runtime?.containerApi || {}),
+              enabled: uiType !== "jupyter",
+              port: entry.ui.port || lab.runtime?.containerApi?.port || 8080,
+            },
+          },
+          containerApiEnabled: uiType !== "jupyter",
+          containerApiPort: entry.ui.port || lab.containerApiPort || 8080,
+        }
+      : {}),
     extraTools: entry?.extraTools || [],
     // ready | new | beta | retired (separate from the labs table's active/inactive `status`).
     catalogStatus: entry?.status || "ready",
@@ -124,16 +147,30 @@ const parseList = (value) =>
     .filter(Boolean);
 
 /**
- * Applies GET /labs filters (?level=foundation,intermediate&kind=aws-console) and hides retired
+ * Applies GET /labs filters (?level=foundation,intermediate&kind=aws-console&categoryId=1) and hides retired
  * labs. Sorted by level order, then title.
  */
 export const filterAndSortLabs = (labs, query = {}) => {
   const levels = parseList(query.level);
   const kinds = parseList(query.kind);
+  const rawCategoryId = query.categoryId != null ? String(query.categoryId).trim().toLowerCase() : "";
+  const rawCategory = query.category != null ? String(query.category).trim().toLowerCase() : "";
+
   return labs
     .filter((l) => l.catalogStatus !== "retired")
     .filter((l) => !levels.length || levels.includes(l.level))
     .filter((l) => !kinds.length || kinds.includes(String(l.kind).toLowerCase()))
+    .filter((l) => {
+      if (!rawCategoryId || rawCategoryId === "all") return true;
+      if (rawCategoryId === "uncategorized") return l.categoryId == null;
+      const numericId = Number(rawCategoryId);
+      return Number.isInteger(numericId) && Number(l.categoryId) === numericId;
+    })
+    .filter((l) => {
+      if (!rawCategory || rawCategory === "all") return true;
+      if (rawCategory === "uncategorized") return l.categoryId == null;
+      return String(l.categoryName || l.category || "").toLowerCase() === rawCategory;
+    })
     .sort((a, b) => (a.levelOrder - b.levelOrder) || String(a.title).localeCompare(String(b.title)));
 };
 

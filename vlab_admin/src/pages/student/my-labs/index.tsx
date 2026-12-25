@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { Header } from '@/components/layout/header';
 import { Main } from '@/components/layout/main';
 import { useLabStore } from '@/stores/labStore';
@@ -27,7 +27,84 @@ import { getSemesterCourseListByProgrammeId, getSemesterLabs, getStudentPurchase
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
 import { isDirectStudent } from '@/lib/student-kind';
+import { getVirtualLabRoute } from '@/lib/virtual-labs';
 import { fetchStudentLabAccess } from '@/Utils/GetApiHandler';
+
+function matchLabForCourse<T extends { id?: any; labId?: any; title?: any; name?: any }>(
+  labs: T[],
+  courseName: string,
+  courseCode = ''
+): T | undefined {
+  const cName = (courseName || '').toLowerCase();
+  const cCode = (courseCode || '').toLowerCase();
+  const byToken = (idNeedles: string[], titleNeedles: string[] = idNeedles) =>
+    labs.find((l) => {
+      const lTitle = String(l.title || l.name || '').toLowerCase();
+      const lId = String(l.id || l.labId || '').toLowerCase();
+      return idNeedles.some((k) => lId.includes(k)) || titleNeedles.some((k) => lTitle.includes(k));
+    });
+
+  if (cName.includes('postgres')) return byToken(['postgres']);
+  if (cName.includes('oracle')) return byToken(['oracle']);
+  if (cName.includes('mysql')) return byToken(['mysql', 'dbms']);
+  if (cName.includes('database') || cName.includes('dbms') || cName.includes('sql') || cName.includes('rdbms')) {
+    return byToken(['mysql', 'dbms'], ['dbms', 'sql', 'mysql']);
+  }
+
+  if (cName.includes('.net') || cName.includes('dotnet') || cCode.includes('4011')) {
+    return byToken(['dotnet', 'dotnet-lab'], ['dotnet', '.net']);
+  }
+  if (cName.includes('c#') || cName.includes('csharp')) {
+    return byToken(['csharp'], ['c#', 'csharp']) || byToken(['dotnet']);
+  }
+  if (cName.includes('c++') || cName.includes('cpp')) return byToken(['cpp'], ['c++', 'cpp']);
+  if (cName.includes('data structure') || /\bdsa\b/.test(cName)) return byToken(['dsa'], ['dsa', 'data structure']);
+  if (cName.includes('object oriented') || /\boop\b/.test(cName)) return byToken(['oop'], ['oop', 'object-oriented']);
+  if (cName.includes('programming with c') || cName.includes('programming in c') || /\bc programming\b/.test(cName)) {
+    return labs.find((l) => String(l.id || l.labId || '').toLowerCase() === 'c-lab') || byToken(['dotnet']);
+  }
+
+  if (cName.includes('deep learning')) return byToken(['deep-learning'], ['deep learning']);
+  if (cName.includes('machine learning') || /\bml\b/.test(cName)) return byToken(['ml-lab'], ['machine learning']);
+  if (cName.includes('artificial intelligence') || /\bai\b/.test(cName)) return byToken(['ai-lab'], ['artificial intelligence']);
+  if (cName.includes('data visualization')) return byToken(['data-visualization'], ['data visualization']);
+  if (cName.includes('data analytics')) return byToken(['data-analytics'], ['data analytics']);
+  if (cName.includes('statistical computing')) return byToken(['statistical-computing'], ['statistical computing']);
+  if (cName.includes('probability') || cName.includes('statistics')) return byToken(['probability-statistics'], ['probability', 'statistics']);
+  if (cName.includes('matlab') || cName.includes('octave')) return byToken(['matlab']);
+  if (cName.includes('r programming') || /\br\b/.test(cName)) return byToken(['r-programming'], ['r programming']);
+  if (cName.includes('hadoop')) return byToken(['apache-hadoop', 'hadoop']);
+  if (cName.includes('spark')) return byToken(['apache-spark', 'spark']);
+  if (cName.includes('kafka')) return byToken(['apache-kafka', 'kafka']);
+  if (cName.includes('big data')) return byToken(['big-data'], ['big data']);
+  if (cName.includes('data science')) return byToken(['data-science'], ['data science']);
+
+  if (cName.includes('kubernetes') || cName.includes('k8s')) return byToken(['kubernetes']);
+  if (cName.includes('terraform')) return byToken(['terraform']);
+  if (cName.includes('jenkins')) return byToken(['jenkins']);
+  if (cName.includes('ansible')) return byToken(['ansible']);
+  if (cName.includes('ci/cd') || cName.includes('cicd')) return byToken(['cicd'], ['ci/cd']);
+  if (cName.includes('docker')) return byToken(['docker']);
+
+  if (cName.includes('flutter') || cName.includes('dart')) return byToken(['flutter']);
+  if (cName.includes('react')) return byToken(['react']);
+  if (cName.includes('node.js') || cName.includes('nodejs')) return byToken(['nodejs'], ['node.js', 'nodejs']);
+  if (cName.includes('php') || cName.includes('laravel')) return byToken(['php-laravel'], ['php', 'laravel']);
+
+  if (cName.includes('shell script') || cName.includes('bash')) return byToken(['shell-scripting'], ['shell scripting']);
+  if (cName.includes('redhat') || cName.includes('rhel')) return byToken(['redhat']);
+  if (cName.includes('kali')) return byToken(['kali']);
+  if (cName.includes('linux')) return byToken(['linux']);
+
+  if (cName.includes('android emulator')) return byToken(['android-emulator', 'mobile-app']);
+  if (cName.includes('android') || cName.includes('mobile')) return byToken(['mobile-app', 'android']);
+  if (cName.includes('agile')) return byToken(['agile']);
+  if (cName.includes('software eng')) return byToken(['software-eng'], ['software eng']);
+  if (cName.includes('testing') || cName.includes('selenium')) return byToken(['testing'], ['testing', 'selenium']);
+  if (cName.includes('python')) return byToken(['python']);
+  if (cName.includes('java') && !cName.includes('javascript')) return byToken(['java']);
+  return undefined;
+}
 
 /** Canonical lab key, same rule as the backend (LabCode without "lab-" / "-lab"). */
 const labKey = (value: unknown) => String(value ?? '').toLowerCase().trim().replace(/^lab-/, '').replace(/-lab$/, '');
@@ -38,10 +115,14 @@ interface LabAccessEntry {
   labCode: string;
   dbId?: number | string;
   status?: string;
+  /** FREE: the Owner made this lab free, no tokens needed (decided by the backend). */
+  labAccessType?: 'FREE' | 'PAID';
+  isFree?: boolean;
   access?: {
     accessSource?: string;
     viaUniversity?: boolean;
     viaPurchase?: boolean;
+    isFree?: boolean;
     practicalCredit?: number | null;
     remainingTokens?: number;
     hasTokens?: boolean;
@@ -57,6 +138,8 @@ const ACCESS_LABELS: Record<string, string> = {
   purchased: 'Purchased',
   both: 'University + Purchased',
   granted: 'Granted',
+  // Free-only labs carry the FREE badge instead of a University/Personal label.
+  free: '',
 };
 
 /** Same lab identity the server uses, so a .NET purchase lands on the Programming with C card. */
@@ -88,7 +171,7 @@ function labFamily(...parts: Array<string | number | null | undefined>) {
 }
 
 export default function MyLabs() {
-  const { labs, levels, isLoading, error, loadLabs } = useLabStore();
+  const { labs, categories, levels, isLoading, error, loadLabs, loadCategories } = useLabStore();
   const [catalogFilters, setCatalogFilters] = useState<LabCatalogFilterState>(EMPTY_CATALOG_FILTERS);
   const [detailsLabId, setDetailsLabId] = useState<string | null>(null);
   const { auth } = useAuthStore();
@@ -165,7 +248,8 @@ export default function MyLabs() {
 
   useEffect(() => {
     loadLabs();
-  }, [loadLabs]);
+    loadCategories();
+  }, [loadLabs, loadCategories]);
 
   useEffect(() => {
     if (!user?.userId && !user?.email) return;
@@ -350,21 +434,7 @@ export default function MyLabs() {
                   }
                 }
               } else {
-                  const cNameLower = cName.toLowerCase();
-                  const autoMatch = labs.find((l) => {
-                    const lTitle = String(l.title || l.name || '').toLowerCase();
-                    const lId = String(l.id || l.labId || '').toLowerCase();
-                    if (cNameLower.includes('database') || cNameLower.includes('dbms') || cNameLower.includes('sql') || cNameLower.includes('rdbms')) {
-                      return lId.includes('dbms') || lTitle.includes('dbms') || lTitle.includes('sql');
-                    }
-                    if (cNameLower.includes('programming with c') || cNameLower.includes('c#') || cNameLower.includes('.net') || cNameLower.includes('dotnet') || cCode.includes('4011')) {
-                      return lId.includes('dotnet') || lTitle.includes('dotnet') || lTitle.includes('.net') || lId.includes('dotnet-lab');
-                    }
-                    if (cNameLower.includes('python')) return lId.includes('python') || lTitle.includes('python');
-                    if (cNameLower.includes('java')) return lId.includes('java') || lTitle.includes('java');
-                    if (cNameLower.includes('linux')) return lId.includes('linux') || lTitle.includes('linux');
-                    return false;
-                  });
+                  const autoMatch = matchLabForCourse(labs, cName, cCode);
                   if (autoMatch) {
                     const uniqueKey = `${autoMatch.id}-${cCode}`;
                     if (!seenLabKeys.has(uniqueKey)) {
@@ -414,7 +484,8 @@ export default function MyLabs() {
   // Live Token Wallet & Session Dynamic Sync (1 token per 1 minute runtime)
   useEffect(() => {
     if (!user) return;
-    if (!activeSession || activeSession.status !== 'running' || !activeSession.startedAt) return;
+    const activeStatus = String(activeSession?.status || (activeSession as any)?.Status || '').toLowerCase();
+    if (!activeSession || !['running', 'expiring_soon'].includes(activeStatus) || !activeSession.startedAt) return;
 
     const deductionInterval = setInterval(() => {
       fetchStudentLabTokens();
@@ -427,10 +498,11 @@ export default function MyLabs() {
     if (!activeSession?.labId) return false;
     const sessionStatus = String(activeSession.status || (activeSession as any)?.Status || '').toLowerCase();
     if (!['running', 'starting', 'expiring_soon'].includes(sessionStatus)) return false;
-    const sLabId = String(activeSession.labId).toLowerCase().replace(/-lab$/, '');
-    const lId = String(lab.id || lab.labId || '').toLowerCase().replace(/-lab$/, '');
-    const lTitle = String(lab.title || lab.name || '').toLowerCase();
-    return sLabId === lId || sLabId === lTitle || activeSession.labId === lab.id;
+    const norm = (v: any) => String(v || '').toLowerCase().trim().replace(/^lab-/, '').replace(/-lab$/, '');
+    const sLabId = norm(activeSession.labId);
+    const lId = norm(lab.id || lab.labId || lab.LabId || lab.labCode);
+    const lTitle = String(lab.title || lab.name || '').toLowerCase().trim();
+    return Boolean(sLabId && (sLabId === lId || sLabId === lTitle)) || activeSession.labId === lab.id;
   };
 
   // Derived state for active labs
@@ -540,7 +612,9 @@ export default function MyLabs() {
                 availableTokens: remaining,
                 tokens: remaining,
                 subtitle: 'Purchased Lab Access',
-                category: match.category || 'Purchased Lab',
+                category: match.categoryName || match.category || 'Purchased Lab',
+                categoryId: match.categoryId ?? null,
+                categoryName: match.categoryName ?? null,
               });
             }
           }
@@ -628,7 +702,9 @@ export default function MyLabs() {
               result.push({
                 ...match,
                 subtitle: 'Purchased Lab Access',
-                category: match.category || 'Purchased Lab',
+                category: match.categoryName || match.category || 'Purchased Lab',
+                categoryId: match.categoryId ?? null,
+                categoryName: match.categoryName ?? null,
               });
             }
           } else if (tx.labName) {
@@ -708,12 +784,17 @@ export default function MyLabs() {
           return { ...labItem, accessType: 'catalogue', accessLabel: '', isPurchased: false, isUniversity: false, remainingTokens: 0, availableTokens: 0, tokens: 0 };
         }
         const a = entry.access || {};
+        const isFree = Boolean(entry.isFree || a.isFree);
         // University lab with no wallet yet: its course credit is added on first start.
-        const shownTokens = a.hasTokens ? Number(a.remainingTokens || 0) : (a.canLaunch ? Number(a.practicalCredit || 0) : 0);
+        // FREE labs show no token figures at all (nothing is ever deducted for them).
+        const shownTokens = isFree ? 0 : (a.hasTokens ? Number(a.remainingTokens || 0) : (a.canLaunch ? Number(a.practicalCredit || 0) : 0));
         return {
           ...labItem,
+          isFree,
+          labAccessType: isFree ? 'FREE' : 'PAID',
           accessSource: a.accessSource,
-          accessType: a.viaUniversity ? 'university' : 'personal',
+          // A lab that is only free (not assigned or purchased) gets no University/Personal label.
+          accessType: a.viaUniversity ? 'university' : (a.accessSource === 'free' ? 'free' : 'personal'),
           accessLabel: ACCESS_LABELS[a.accessSource ?? ''] || '',
           isUniversity: Boolean(a.viaUniversity),
           isPurchased: Boolean(a.viaPurchase) || a.accessSource === 'granted',
@@ -895,24 +976,7 @@ export default function MyLabs() {
           }
         } else {
           // If no explicit mappedLab is found, resolve matching lab from system catalog by keywords
-          const cNameLower = cName.toLowerCase();
-          const autoMatch = labs.find((l) => {
-            const lTitle = String(l.title || l.name || '').toLowerCase();
-            const lId = String(l.id || l.labId || '').toLowerCase();
-            if (cNameLower.includes('database') || cNameLower.includes('dbms') || cNameLower.includes('sql') || cNameLower.includes('rdbms')) {
-              return lId.includes('dbms') || lTitle.includes('dbms') || lTitle.includes('sql');
-            }
-            if (cNameLower.includes('programming with c') || cNameLower.includes('c#') || cNameLower.includes('.net') || cNameLower.includes('dotnet') || cCode.includes('4011')) {
-              return lId.includes('dotnet') || lTitle.includes('dotnet') || lTitle.includes('.net') || lId.includes('dotnet-lab');
-            }
-            if (cNameLower.includes('python')) return lId.includes('python') || lTitle.includes('python');
-            if (cNameLower.includes('java')) return lId.includes('java') || lTitle.includes('java');
-            if (cNameLower.includes('android') || cNameLower.includes('mobile')) return lId.includes('mobile') || lId.includes('android');
-            if (cNameLower.includes('linux')) return lId.includes('linux') || lTitle.includes('linux');
-            if (cNameLower.includes('data science')) return lId.includes('data-science') || lTitle.includes('data science');
-            if (cNameLower.includes('big data')) return lId.includes('big-data') || lTitle.includes('big data');
-            return false;
-          }) || (labs.length > 0 ? labs[idx % labs.length] : null);
+          const autoMatch = matchLabForCourse(labs, cName, cCode) || (labs.length > 0 ? labs[idx % labs.length] : null);
 
           if (autoMatch) {
             mappedResults.push({
@@ -957,13 +1021,8 @@ export default function MyLabs() {
       return mappedResults.map(tagLabWithAccess);
     }
 
-    // Direct Student view: show ALL virtual labs from system catalog tagged with access!
-    if (isDirectUser) {
-      return labs.map(tagLabWithAccess);
-    }
-
-    // Main My Labs page view for LMS Students: the backend list (university ∪ purchased, no
-    // duplicates), shown with the full catalog record so runtime details stay available.
+    // Use backend access list (university ∪ purchased) for both LMS and direct students so
+    // unpurchased catalogue labs never appear inside My Labs.
     if (accessLabs) {
       return accessLabs.map((entry) => {
         const catalogLab = (labs as Array<Record<string, unknown>>).find(
@@ -971,6 +1030,11 @@ export default function MyLabs() {
         ) || {};
         return tagLabWithAccess({ ...entry, ...catalogLab, id: (catalogLab.id as string | undefined) || entry.labCode });
       });
+    }
+
+    // Fallback before /api/student/lab-access loads: direct students see only their purchased labs.
+    if (isDirectUser) {
+      return purchasedLabsList.map(tagLabWithAccess);
     }
 
     // Fallback (access lookup unavailable): previous client-side combination.
@@ -995,10 +1059,9 @@ export default function MyLabs() {
     return combined.map(tagLabWithAccess);
   }, [labs, isDirectUser, hasCourseFilter, semesterCourses, allEnrolledMappedLabs, purchasedLabsList, transactions, user, accessLabs, accessByKey, labWallets]);
 
-  // Split displayLabs into purchased/unlocked labs vs available/unpurchased catalogue labs
-  const { purchasedLabs, otherLabs } = useMemo(() => {
+  // Only keep purchased or university-assigned labs (or an active running session) in My Labs.
+  const { purchasedLabs } = useMemo(() => {
     const purchased: any[] = [];
-    const other: any[] = [];
 
     (displayLabs || []).forEach((lab: any) => {
       const remainingToks = Number(lab.remainingTokens ?? lab.availableTokens ?? lab.tokens ?? 0);
@@ -1008,19 +1071,17 @@ export default function MyLabs() {
         lab.isPurchased ||
         lab.accessType === 'personal' ||
         lab.isUniversity ||
-        lab.accessType === 'university'
+        lab.accessType === 'university' ||
+        // FREE labs need no purchase record to appear in My Labs.
+        lab.isFree
       );
 
-      // Lab appears in "Purchased Labs" ONLY if it actually has tokens available (> 0) OR an active running session!
-      // If 0 tokens are available, automatically remove it from Purchased Labs so it appears in Available Catalogue.
-      if (isEligiblePurchased && (hasTokensAvailable || isRunningSession)) {
+      if (isEligiblePurchased || hasTokensAvailable || isRunningSession) {
         purchased.push(lab);
-      } else {
-        other.push(lab);
       }
     });
 
-    return { purchasedLabs: purchased, otherLabs: other };
+    return { purchasedLabs: purchased };
   }, [displayLabs, activeSession]);
 
   const getLabId = (lab: any) => lab?.id || lab?.labId || lab?.LabId || lab?.labCode || lab?.LabCode || lab?._id || '';
@@ -1048,6 +1109,7 @@ export default function MyLabs() {
     const lab = displayLabs.find(l => getLabId(l) === labId) || labs.find(l => getLabId(l) === labId);
     if (!lab) return;
 
+    const virtualRoute = getVirtualLabRoute(lab);
     clearStartError();
 
     const isAdmin = user.role?.includes('Super Admin') || user.role?.includes('Tenant Admin');
@@ -1056,7 +1118,10 @@ export default function MyLabs() {
 
     const remainingTokens = Number((lab as any)?.remainingTokens ?? (lab as any)?.availableTokens ?? (lab as any)?.tokens ?? 0);
 
-    const canStartLab = isAdmin || remainingTokens > 0;
+    // FREE labs start without tokens. This only decides whether to ask for a purchase; the backend
+    // re-checks FREE/PAID from the database and refuses a PAID lab without tokens.
+    const isFreeLab = Boolean(lab?.isFree);
+    const canStartLab = isAdmin || isFreeLab || remainingTokens > 0;
 
     if (!canStartLab) {
       setSelectedTokenLabId(labId);
@@ -1067,6 +1132,13 @@ export default function MyLabs() {
         userLabCredits: remainingTokens,
       });
       toast.error('No tokens available for this lab. Please purchase tokens to start.');
+      return;
+    }
+
+    // Free maths lab: the simulations run in the browser, so open the list directly. No session is
+    // created, so there is no loading screen, timer or block on starting another lab.
+    if (isFreeLab && virtualRoute === '/student/math-lab') {
+      navigate({ to: virtualRoute });
       return;
     }
 
@@ -1104,7 +1176,11 @@ export default function MyLabs() {
 
     const session = await startLab(labId, 1, undefined, academicCtx, effectiveTokens);
     if (session?.sessionId) {
-      navigate({ to: `/admin/compute/rdp`, search: { labId, sessionId: session.sessionId } });
+      if (virtualRoute) {
+        navigate({ to: virtualRoute as any, search: { labId, sessionId: session.sessionId } as any });
+      } else {
+        navigate({ to: `/admin/compute/rdp`, search: { labId, sessionId: session.sessionId } });
+      }
     }
   };
 
@@ -1118,7 +1194,7 @@ export default function MyLabs() {
     const isAdmin = Boolean(user?.role?.includes('Super Admin') || user?.role?.includes('Tenant Admin'));
     const remainingTokens = Number((lab as any)?.remainingTokens ?? (lab as any)?.availableTokens ?? (lab as any)?.tokens ?? 0);
 
-    if (!isAdmin && remainingTokens <= 0) {
+    if (!isAdmin && !lab?.isFree && remainingTokens <= 0) {
       toast.error('No tokens available for this lab. Please purchase tokens to start.');
       handlePurchaseTokens(labId);
       return;
@@ -1139,6 +1215,21 @@ export default function MyLabs() {
       navigate({ to: `/admin/compute/rdp`, search: { labId, sessionId: session.sessionId } });
     }
   };
+
+  // Lab Catalogue "Start Lab" on a FREE lab opens My Labs with ?startLab=<labId>. Start it once,
+  // after the backend access list has confirmed the lab is free (a PAID lab is only shown).
+  const startLabQuery = String((searchParams as { startLab?: string }).startLab || '');
+  const autoStartedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!startLabQuery || autoStartedRef.current === startLabQuery || !accessLabs || !user) return;
+    autoStartedRef.current = startLabQuery;
+    const lab = displayLabs.find((l) => labKey(getLabId(l)) === labKey(startLabQuery));
+    navigate({ to: '/student/my-labs', search: {} as never, replace: true });
+    // One-off start requested by the catalogue (guarded by autoStartedRef), not derived state.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (lab?.isFree) handleStartLab(getLabId(lab));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startLabQuery, accessLabs, displayLabs, user]);
 
   const handleStopLabConfirm = async () => {
     if (!pendingStop) return;
@@ -1173,8 +1264,14 @@ export default function MyLabs() {
     if (activeSession) {
       const targetSessionId = activeSession.sessionId || (activeSession as any).SessionId;
       const targetLabId = activeSession.labId || labId;
+      const targetLab = displayLabs.find(l => getLabId(l) === targetLabId) || labs.find(l => getLabId(l) === targetLabId);
+      const virtualRoute = getVirtualLabRoute(targetLab || { id: targetLabId });
       if (targetSessionId) {
-        navigate({ to: `/admin/compute/rdp`, search: { labId: targetLabId, sessionId: targetSessionId } });
+        if (virtualRoute) {
+          navigate({ to: virtualRoute as any, search: { labId: targetLabId, sessionId: targetSessionId } as any });
+        } else {
+          navigate({ to: `/admin/compute/rdp`, search: { labId: targetLabId, sessionId: targetSessionId } });
+        }
       }
     } else {
       console.log('No active session found locally to resume.');
@@ -1188,7 +1285,47 @@ export default function MyLabs() {
   // Catalog filters (level / category / kind), retired labs hidden, sorted by level then title.
   const filteredDisplayLabs = useMemo(() => applyCatalogFilters(displayLabs, catalogFilters), [displayLabs, catalogFilters]);
   const filteredPurchasedLabs = useMemo(() => applyCatalogFilters(purchasedLabs, catalogFilters), [purchasedLabs, catalogFilters]);
-  const filteredOtherLabs = useMemo(() => applyCatalogFilters(otherLabs, catalogFilters), [otherLabs, catalogFilters]);
+
+  const groupLabsByCategory = (items: any[]) => {
+    const orderByName = new Map<string, number>();
+    categories.forEach((c) => orderByName.set(c.categoryName, Number(c.displayOrder) || 0));
+
+    const groups = new Map<string, { title: string; order: number; labs: any[] }>();
+    const uncategorized: any[] = [];
+
+    items.forEach((lab) => {
+      const catName = lab.categoryName ? String(lab.categoryName).trim() : '';
+      if (!catName) {
+        uncategorized.push(lab);
+        return;
+      }
+      if (!groups.has(catName)) {
+        groups.set(catName, {
+          title: catName,
+          order: lab.categoryDisplayOrder ?? orderByName.get(catName) ?? 999,
+          labs: [],
+        });
+      }
+      groups.get(catName)!.labs.push(lab);
+    });
+
+    const sorted = Array.from(groups.values()).sort(
+      (a, b) => a.order - b.order || a.title.localeCompare(b.title)
+    );
+    if (uncategorized.length > 0) {
+      sorted.push({ title: 'Uncategorized', order: Number.MAX_SAFE_INTEGER, labs: uncategorized });
+    }
+    return sorted;
+  };
+
+  const groupedPurchasedLabs = useMemo(
+    () => groupLabsByCategory(filteredPurchasedLabs),
+    [filteredPurchasedLabs, categories]
+  );
+  const groupedDisplayLabs = useMemo(
+    () => groupLabsByCategory(filteredDisplayLabs),
+    [filteredDisplayLabs, categories]
+  );
 
   const completedLabIds = useMemo(() => {
     const uid = String(user?.userId || user?.email || '');
@@ -1295,90 +1432,70 @@ export default function MyLabs() {
               )}
 
               <div className="mt-6">
-                <LabCatalogFilters labs={displayLabs} levels={levels} value={catalogFilters} onChange={setCatalogFilters} />
+                <LabCatalogFilters labs={isDirectUser && !hasCourseFilter ? purchasedLabs : displayLabs} levels={levels} value={catalogFilters} onChange={setCatalogFilters} />
                 {isDirectUser && !hasCourseFilter ? (
-                  // Direct External Student: Cleanly divided into Purchased Labs (Top) and Available Labs (Bottom)
-                  <div className="space-y-10">
-                    {/* Section 1: Purchased Labs */}
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-between pb-2 border-b border-border/40">
-                        <div>
-                          <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                            Purchased Labs
-                            <Badge variant="outline" className="text-xs font-semibold bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800">
-                              {filteredPurchasedLabs.length}
-                            </Badge>
-                          </h2>
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            Virtual laboratories with active credit balance ready to start.
-                          </p>
-                        </div>
+                  // Direct External Student: Show only Purchased / Assigned Labs (never unpurchased catalog)
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between pb-2 border-b border-border/40">
+                      <div>
+                        <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                          Purchased Labs
+                          <Badge variant="outline" className="text-xs font-semibold bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800">
+                            {filteredPurchasedLabs.length}
+                          </Badge>
+                        </h2>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          Your purchased or assigned virtual laboratories.
+                        </p>
                       </div>
-
-                      {filteredPurchasedLabs.length > 0 ? (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5 lg:gap-6">
-                          {filteredPurchasedLabs.map((lab: any) => (
-                            <LabCard
-                              key={lab.id}
-                              lab={lab}
-                              onStart={handleStartLab}
-                              onResume={handleResumeLab}
-                              onStop={handleStopLabClick}
-                              onDetails={handleViewDetails}
-                              onPurchase={handlePurchaseTokens}
-                              activeSession={isLabActive(lab) ? activeSession : undefined}
-                              elapsedTime={isLabActive(lab) ? elapsedTime || undefined : undefined}
-                              isStarting={startingLabId === lab.id}
-                              isStopping={stoppingLabId === lab.id}
-                              userCredits={user?.credits}
-                            />
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="flex flex-col items-center justify-center py-10 bg-white dark:bg-card rounded-xl border border-dashed border-border/60 text-center px-4">
-                          <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">No Purchased Labs</p>
-                          <p className="text-xs text-muted-foreground mt-1 max-w-sm">
-                            You have not purchased credits for any labs yet. Select any lab from the catalogue below to begin.
-                          </p>
-                        </div>
-                      )}
                     </div>
 
-                    {/* Section 2: Unpurchased / Available Catalogue Labs */}
-                    {filteredOtherLabs.length > 0 && (
-                      <div className="space-y-4 pt-2">
-                        <div className="flex items-center justify-between pb-2 border-b border-border/40">
-                          <div>
-                            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                              Available Lab Catalogue
-                              <Badge variant="outline" className="text-xs font-semibold bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
-                                {filteredOtherLabs.length}
-                              </Badge>
-                            </h2>
-                            <p className="text-xs text-muted-foreground mt-0.5">
-                              Select a virtual laboratory to purchase credits and launch your workspace.
-                            </p>
+                    {filteredPurchasedLabs.length > 0 ? (
+                      <div className="space-y-8">
+                        {groupedPurchasedLabs.map((group) => (
+                          <div key={group.title} className="space-y-4">
+                            <div className="flex items-center justify-between border-b border-border/50 pb-2">
+                              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                                {group.title}
+                              </h3>
+                              <span className="text-xs font-semibold text-muted-foreground">
+                                {group.labs.length} Lab{group.labs.length === 1 ? '' : 's'}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5 lg:gap-6">
+                              {group.labs.map((lab: any) => (
+                                <LabCard
+                                  key={lab.id}
+                                  lab={lab}
+                                  onStart={handleStartLab}
+                                  onResume={handleResumeLab}
+                                  onStop={handleStopLabClick}
+                                  onDetails={handleViewDetails}
+                                  onPurchase={handlePurchaseTokens}
+                                  activeSession={isLabActive(lab) ? activeSession : undefined}
+                                  elapsedTime={isLabActive(lab) ? elapsedTime || undefined : undefined}
+                                  isStarting={startingLabId === lab.id}
+                                  isStopping={stoppingLabId === lab.id}
+                                  userCredits={user?.credits}
+                                />
+                              ))}
+                            </div>
                           </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5 lg:gap-6">
-                          {filteredOtherLabs.map((lab: any) => (
-                            <LabCard
-                              key={lab.id}
-                              lab={lab}
-                              onStart={handleStartLab}
-                              onResume={handleResumeLab}
-                              onStop={handleStopLabClick}
-                              onDetails={handleViewDetails}
-                              onPurchase={handlePurchaseTokens}
-                              activeSession={isLabActive(lab) ? activeSession : undefined}
-                              elapsedTime={isLabActive(lab) ? elapsedTime || undefined : undefined}
-                              isStarting={startingLabId === lab.id}
-                              isStopping={stoppingLabId === lab.id}
-                              userCredits={user?.credits}
-                            />
-                          ))}
-                        </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="flex flex-col items-center justify-center py-12 bg-white dark:bg-card rounded-xl border border-dashed border-border/60 text-center px-4">
+                        <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">No Purchased Labs</p>
+                        <p className="text-xs text-muted-foreground mt-1 max-w-sm">
+                          You have not purchased tokens for any labs yet. Visit Lab Catalogue to get started.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => navigate({ to: '/student/lab-catalogue' })}
+                          className="mt-4 text-xs font-semibold px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white transition-colors"
+                        >
+                          Browse Lab Catalogue
+                        </button>
                       </div>
                     )}
                   </div>
@@ -1393,22 +1510,36 @@ export default function MyLabs() {
                       </p>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5 lg:gap-6">
-                      {filteredDisplayLabs.map((lab: any, idx: number) => (
-                        <LabCard
-                          key={`${lab.courseCode || 'course'}-${lab.id || idx}`}
-                          lab={lab}
-                          onStart={handleStartLab}
-                          onResume={handleResumeLab}
-                          onStop={handleStopLabClick}
-                          onDetails={handleViewDetails}
-                          onPurchase={handlePurchaseTokens}
-                          activeSession={isLabActive(lab) ? activeSession : undefined}
-                          elapsedTime={isLabActive(lab) ? elapsedTime || undefined : undefined}
-                          isStarting={startingLabId === lab.id}
-                          isStopping={stoppingLabId === lab.id}
-                          userCredits={user?.credits}
-                        />
+                    <div className="space-y-8">
+                      {groupedDisplayLabs.map((group) => (
+                        <div key={group.title} className="space-y-4">
+                          <div className="flex items-center justify-between border-b border-border/50 pb-2">
+                            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                              {group.title}
+                            </h3>
+                            <span className="text-xs font-semibold text-muted-foreground">
+                              {group.labs.length} Lab{group.labs.length === 1 ? '' : 's'}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5 lg:gap-6">
+                            {group.labs.map((lab: any, idx: number) => (
+                              <LabCard
+                                key={`${lab.courseCode || 'course'}-${lab.id || idx}`}
+                                lab={lab}
+                                onStart={handleStartLab}
+                                onResume={handleResumeLab}
+                                onStop={handleStopLabClick}
+                                onDetails={handleViewDetails}
+                                onPurchase={handlePurchaseTokens}
+                                activeSession={isLabActive(lab) ? activeSession : undefined}
+                                elapsedTime={isLabActive(lab) ? elapsedTime || undefined : undefined}
+                                isStarting={startingLabId === lab.id}
+                                isStopping={stoppingLabId === lab.id}
+                                userCredits={user?.credits}
+                              />
+                            ))}
+                          </div>
+                        </div>
                       ))}
                     </div>
                   )

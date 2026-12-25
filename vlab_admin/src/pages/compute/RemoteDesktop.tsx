@@ -18,6 +18,8 @@ import {
   type LabStartStage,
   type LabSession,
 } from '@/services/labService';
+import { loader } from '@monaco-editor/react';
+import { fetchFiles } from '@/services/ideService';
 import { useLabHeartbeat } from '@/hooks/use-lab-heartbeat';
 import { resolveApiRelativeUrl } from '@/config/env';
 import CloudEditor from './Editor';
@@ -33,16 +35,46 @@ const resolveToolUrl = (url: string | null | undefined) => resolveApiRelativeUrl
 const normalizeRuntimeType = (value?: string | null) => {
   const rt = (value || '').toLowerCase().trim();
   if (!rt) return '';
-  if (rt === 'ide' || rt.includes('custom ide') || rt === 'testing' || rt.includes('testing')) return 'ide';
-  if (rt === 'jupyter' || rt === 'datascience') return 'jupyter';
+  if (rt === 'ide' || rt === 'web' || rt === 'datascience' || rt === 'data-science' || rt.includes('custom ide') || rt === 'testing' || rt.includes('testing')) return 'ide';
+  if (rt === 'jupyter') return 'jupyter';
   if (rt === 'terminal') return 'terminal';
   if (rt === 'emulator' || rt === 'android emulator' || rt.includes('emulator')) return 'emulator';
   return rt;
 };
 
-const getEffectiveRuntimeType = (session: any, labRuntimeType?: string) => {
+const TERMINAL_LAB_IDS = new Set(['kali', 'redhat']);
+const IDE_FORCED_LAB_IDS = new Set([
+  'data-science',
+  'datascience',
+  'mysql',
+  'postgres',
+  'oracle',
+  'dbms',
+  'sql',
+]);
+
+const isTerminalForcedLab = (value?: string | null) => {
+  const norm = (value || '').toLowerCase().trim().replace(/-lab$/, '');
+  return TERMINAL_LAB_IDS.has(norm);
+};
+
+const isIdeForcedLab = (value?: string | null) => {
+  const norm = (value || '').toLowerCase().trim().replace(/-lab$/, '');
+  return (
+    IDE_FORCED_LAB_IDS.has(norm) ||
+    norm.startsWith('mysql') ||
+    norm.startsWith('postgres') ||
+    norm.startsWith('oracle') ||
+    norm.includes('dbms')
+  );
+};
+
+const getEffectiveRuntimeType = (session: any, labRuntimeType?: string, fallbackLabId?: string) => {
+  const targetLabId = session?.labId || fallbackLabId;
+  if (isIdeForcedLab(targetLabId)) return 'ide';
   const fromCatalog = normalizeRuntimeType(labRuntimeType);
-  if (fromCatalog) return fromCatalog;
+  if (fromCatalog && !(isTerminalForcedLab(targetLabId) && fromCatalog === 'ide')) return fromCatalog;
+  if (isTerminalForcedLab(targetLabId)) return 'terminal';
   return normalizeRuntimeType(session?.runtimeType || session?.tools?.main?.type);
 };
 
@@ -218,14 +250,30 @@ export const RemoteDesktop = () => {
       setStage('QUEUED');
 
       try {
-        let catalogRuntimeType = '';
-        try {
-          const labDetails = await fetchLabDetails(labId);
-          catalogRuntimeType = labDetails?.runtime?.type || labDetails?.lab?.runtime?.type || '';
-          setLabRuntimeType(catalogRuntimeType);
-        } catch {
-          // Lab catalog is optional for session init; session runtime is fallback.
-        }
+        // Fetch lab metadata in parallel with session lookup/start instead of blocking startup on it.
+        const labDetailsPromise = fetchLabDetails(labId)
+          .then((labDetails) => {
+            const rawRt =
+              labDetails?.ui?.type ||
+              labDetails?.lab?.ui?.type ||
+              labDetails?.runtime?.type ||
+              labDetails?.lab?.runtime?.type ||
+              '';
+            const rt = isIdeForcedLab(labId)
+              ? 'ide'
+              : isTerminalForcedLab(labId) && (!rawRt || normalizeRuntimeType(rawRt) === 'ide')
+                ? 'terminal'
+                : rawRt;
+            if (!signal.cancelled) {
+              setLabRuntimeType(rt);
+              const normalized = normalizeRuntimeType(rt);
+              if (!normalized || normalized === 'ide') {
+                void loader.init().catch(() => {});
+              }
+            }
+            return rt;
+          })
+          .catch(() => (isIdeForcedLab(labId) ? 'ide' : isTerminalForcedLab(labId) ? 'terminal' : ''));
 
         // Reconnect, don't restart: URL param, then this tab's remembered session, then the
         // student's active session. Only start a new one when none of those is still alive.
@@ -246,7 +294,8 @@ export const RemoteDesktop = () => {
         }
         if (!activeSession && user?.userId) {
           const activeRes = await fetchUserActiveSession(String(user.userId), labId);
-          if (activeRes.session && activeRes.session.labId === labId) {
+          const normId = (v: string) => String(v || '').toLowerCase().trim().replace(/^lab-/, '').replace(/-lab$/, '');
+          if (activeRes.session && normId(activeRes.session.labId) === normId(labId)) {
             activeSession = activeRes.session;
           } else {
             // Backend returns the existing session (reused: true) if one is already running.
@@ -256,6 +305,7 @@ export const RemoteDesktop = () => {
         }
         if (!activeSession?.sessionId) throw new Error('No lab session available');
         rememberLabSession(labId, activeSession.sessionId);
+        setActiveSession(activeSession);
 
         setIsWarmStart(Boolean(activeSession.warm));
         if (activeSession.expectedReadySeconds) setExpectedSeconds(activeSession.expectedReadySeconds);
@@ -264,20 +314,23 @@ export const RemoteDesktop = () => {
           timer.observe(activeSession.stage);
         }
 
-        const isAndroid = labId === 'mobile-app-lab' || labId === 'android';
-        const readySession = await waitForLabSessionReady(activeSession.sessionId, {
-          maxAttempts: isAndroid ? 300 : 150,
-          intervalMs: 2000,
-          signal,
-          onProgress: (progress) => {
-            if (progress.stage) {
-              setStage(progress.stage);
-              timer.observe(progress.stage);
-            }
-            if (progress.expectedReadySeconds) setExpectedSeconds(progress.expectedReadySeconds);
-            if (typeof progress.warm === 'boolean') setIsWarmStart(progress.warm);
-          },
-        });
+        const isAndroid = labId === 'mobile-app-lab' || labId === 'android-emulator-lab' || labId === 'android' || labId === 'android-emulator';
+        const [readySession, catalogRuntimeType] = await Promise.all([
+          waitForLabSessionReady(activeSession.sessionId, {
+            maxAttempts: isAndroid ? 300 : 150,
+            intervalMs: 2000,
+            signal,
+            onProgress: (progress) => {
+              if (progress.stage) {
+                setStage(progress.stage);
+                timer.observe(progress.stage);
+              }
+              if (progress.expectedReadySeconds) setExpectedSeconds(progress.expectedReadySeconds);
+              if (typeof progress.warm === 'boolean') setIsWarmStart(progress.warm);
+            },
+          }),
+          labDetailsPromise,
+        ]);
         if (signal.cancelled) return;
 
         if (isFreshStart) {
@@ -286,9 +339,15 @@ export const RemoteDesktop = () => {
           });
         }
 
+        const effectiveRt = getEffectiveRuntimeType(readySession, catalogRuntimeType, labId);
+        if (effectiveRt === 'ide') {
+          // Kick off workspace file listing before Editor mounts; fetchFiles deduplicates via filesInFlight.
+          void fetchFiles(readySession.sessionId, true).catch(() => {});
+        }
+
         const sessionWithRuntime = {
           ...readySession,
-          runtimeType: getEffectiveRuntimeType(readySession, catalogRuntimeType),
+          runtimeType: effectiveRt,
         };
         setSession(sessionWithRuntime);
         setActiveSession(sessionWithRuntime);
@@ -337,7 +396,7 @@ export const RemoteDesktop = () => {
   const sessionEndedDialog = (
     <LabSessionEndedModal
       ended={sessionEnded}
-      codeStaysVisible={getEffectiveRuntimeType(session, labRuntimeType) === 'ide'}
+      codeStaysVisible={getEffectiveRuntimeType(session, labRuntimeType, labId) === 'ide'}
       saveNote={endSaveNote}
       onTopUp={() => navigate({ to: '/student/credit-wallet' })}
       onBackToLabs={() => navigate({ to: '/student/my-labs' })}
@@ -396,7 +455,7 @@ export const RemoteDesktop = () => {
     }
   };
 
-  const effectiveRuntimeType = getEffectiveRuntimeType(session, labRuntimeType);
+  const effectiveRuntimeType = getEffectiveRuntimeType(session, labRuntimeType, labId);
   const labToolUrl = getLabToolUrl(session, effectiveRuntimeType);
   const rt = effectiveRuntimeType;
   const isJupyterSession = rt === 'jupyter';

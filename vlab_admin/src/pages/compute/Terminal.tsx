@@ -7,7 +7,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import '@xterm/xterm/css/xterm.css';
 import { Terminal as TerminalIcon, X, Plus, Power, ArrowLeft, RefreshCw, Clock } from 'lucide-react';
 
-const TerminalInstance = forwardRef(({ session, isActive, onTerminalCommand, isLabBusy, inputDisabled = false }: { session: any, isActive: boolean, onTerminalCommand?: () => void, isLabBusy?: boolean, inputDisabled?: boolean }, ref) => {
+const TerminalInstance = forwardRef(({ session, tabId = 'default', isActive, onTerminalCommand, isLabBusy, inputDisabled = false }: { session: any, tabId?: string, isActive: boolean, onTerminalCommand?: () => void, isLabBusy?: boolean, inputDisabled?: boolean }, ref) => {
   const [terminalState, setTerminalState] = useState('initializing');
   const [statusMessage, setStatusMessage] = useState('Connecting...');
 
@@ -22,6 +22,47 @@ const TerminalInstance = forwardRef(({ session, isActive, onTerminalCommand, isL
   inputDisabledRef.current = inputDisabled;
   // Last size sent to the container shell (resize events are only sent when it changes).
   const lastSizeRef = useRef<{ cols: number; rows: number } | null>(null);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onTerminalCommandRef = useRef(onTerminalCommand);
+  onTerminalCommandRef.current = onTerminalCommand;
+
+  /** Lazily create one XTerm instance per tab so scrollback stays intact across reconnects. */
+  const ensureXTerm = () => {
+    if (xtermRef.current) return xtermRef.current;
+    const term = new XTerm({
+      cursorBlink: true,
+      scrollback: 5000,
+      fontSize: 13,
+      fontFamily: 'Menlo, Monaco, "Courier New", monospace',
+      theme: {
+        background: '#0c0c0c',
+        foreground: '#cccccc',
+        cursor: '#f00',
+        selectionBackground: 'rgba(239, 68, 68, 0.3)',
+      },
+    });
+    const fitAddon = new FitAddon();
+    term.loadAddon(fitAddon);
+    xtermRef.current = term;
+    fitAddonRef.current = fitAddon;
+    term.options.disableStdin = inputDisabledRef.current;
+
+    if (terminalRef.current) {
+      term.open(terminalRef.current);
+      requestAnimationFrame(() => fitAndSync());
+      if (!inputDisabledRef.current) term.focus();
+    }
+
+    term.onData((data) => {
+      if (inputDisabledRef.current) return;
+      socketRef.current?.emit('terminal-input', data);
+      if (data.includes('\r') || data.includes('\n')) {
+        onTerminalCommandRef.current?.();
+      }
+    });
+
+    return term;
+  };
 
   /** Fit the terminal to its (padded) container and tell the shell, only if the size changed. */
   const fitAndSync = () => {
@@ -55,6 +96,10 @@ const TerminalInstance = forwardRef(({ session, isActive, onTerminalCommand, isL
   }));
 
   const initConnection = () => {
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
     if (isLabBusy) {
       setTerminalState('waiting');
       setStatusMessage('BUILD/RUN is in progress. The terminal shares one AWS connection with the container — wait for it to finish.');
@@ -66,60 +111,35 @@ const TerminalInstance = forwardRef(({ session, isActive, onTerminalCommand, isL
 
     if (socketRef.current) {
       socketRef.current.disconnect();
+      socketRef.current = null;
     }
+
+    const term = ensureXTerm();
+    lastSizeRef.current = null;
     const socketUrl = getApiOrigin();
     const token = useAuthStore.getState().auth.accessToken || '';
     const socket = io(socketUrl, {
       query: {
         sessionId: session?.sessionId || '',
+        tabId,
       },
       auth: { token },
+      reconnectionAttempts: 10,
+      reconnectionDelay: 1500,
     });
     socketRef.current = socket;
-
-    const term = new XTerm({
-      cursorBlink: true,
-      fontSize: 13,
-      fontFamily: 'Menlo, Monaco, "Courier New", monospace',
-      theme: {
-        background: '#0c0c0c',
-        foreground: '#cccccc',
-        cursor: '#f00',
-        selectionBackground: 'rgba(239, 68, 68, 0.3)',
-      },
-    });
-
-    const fitAddon = new FitAddon();
-    term.loadAddon(fitAddon);
-
-    xtermRef.current = term;
-    fitAddonRef.current = fitAddon;
-    lastSizeRef.current = null;
-    term.options.disableStdin = inputDisabledRef.current;
-
-    if (terminalRef.current) {
-      term.open(terminalRef.current);
-      // Fit after layout (the container may not have its final size during this render).
-      requestAnimationFrame(() => fitAndSync());
-      if (!inputDisabledRef.current) term.focus();
-    }
-
-    term.onData((data) => {
-      if (inputDisabledRef.current) return;
-      socket.emit('terminal-input', data);
-      if (data.includes('\r') || data.includes('\n')) {
-        onTerminalCommand?.();
-      }
-    });
 
     socket.on('terminal-output', (data) => {
       term.write(data);
       if (typeof data === 'string' && (data.includes("execute command agent isn't running") || data.includes('Terminal exited with code 254'))) {
         setTerminalState('timeout');
         setStatusMessage('Container agent is initializing. Reconnecting in 3s...');
-        setTimeout(() => {
-          initConnection();
-        }, 3000);
+        if (!reconnectTimerRef.current) {
+          reconnectTimerRef.current = setTimeout(() => {
+            reconnectTimerRef.current = null;
+            initConnection();
+          }, 3000);
+        }
       }
     });
 
@@ -128,6 +148,9 @@ const TerminalInstance = forwardRef(({ session, isActive, onTerminalCommand, isL
         setTerminalState('timeout');
       } else if (payload.status === 'ready') {
         setTerminalState('ready');
+        // Force a fresh resize sync now that the backend PTY is spawned and listening.
+        lastSizeRef.current = null;
+        requestAnimationFrame(() => fitAndSync());
         setTimeout(() => {
           try { term.focus(); } catch (e) {}
         }, 30);
@@ -140,39 +163,57 @@ const TerminalInstance = forwardRef(({ session, isActive, onTerminalCommand, isL
     });
 
     socket.on('connect', () => {
-      // A new shell does not know the size yet: always send it once per connection.
-      lastSizeRef.current = { cols: term.cols, rows: term.rows };
-      socket.emit('terminal-resize', lastSizeRef.current);
+      // Send initial size as a hint during handshake, without suppressing the 'ready' resize sync.
+      fitAddonRef.current?.fit();
+      socket.emit('terminal-resize', { cols: term.cols, rows: term.rows });
     });
 
     socket.on('disconnect', () => {
+      if (socketRef.current !== socket) return;
       setTerminalState('error');
-      setStatusMessage('Disconnected from Server');
+      setStatusMessage('Connection interrupted. Reconnecting...');
     });
 
     return () => {
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      if (socketRef.current === socket) {
+        socketRef.current = null;
+      }
       socket.disconnect();
-      term.dispose();
     };
   };
 
   // Re-fit whenever the terminal's own box changes size: browser resize, a side panel opened or
-  // dragged, fullscreen. One fit per animation frame, so a drag does not flood the shell.
+  // dragged, fullscreen. Include a settle pass after CSS transitions (e.g. 150ms panel animate).
   useEffect(() => {
     const el = terminalRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') {
-      const onResize = () => fitAndSync();
-      window.addEventListener('resize', onResize);
-      return () => window.removeEventListener('resize', onResize);
-    }
     let frame = 0;
-    const observer = new ResizeObserver(() => {
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleFit = () => {
       cancelAnimationFrame(frame);
+      if (settleTimer) clearTimeout(settleTimer);
       frame = requestAnimationFrame(() => fitAndSync());
-    });
+      settleTimer = setTimeout(() => {
+        settleTimer = null;
+        fitAndSync();
+      }, 200);
+    };
+    if (!el || typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', scheduleFit);
+      return () => {
+        cancelAnimationFrame(frame);
+        if (settleTimer) clearTimeout(settleTimer);
+        window.removeEventListener('resize', scheduleFit);
+      };
+    }
+    const observer = new ResizeObserver(scheduleFit);
     observer.observe(el);
     return () => {
       cancelAnimationFrame(frame);
+      if (settleTimer) clearTimeout(settleTimer);
       observer.disconnect();
     };
   }, []);
@@ -188,6 +229,14 @@ const TerminalInstance = forwardRef(({ session, isActive, onTerminalCommand, isL
       cleanup();
     };
   }, [isLabBusy]);
+
+  useEffect(() => {
+    return () => {
+      xtermRef.current?.dispose();
+      xtermRef.current = null;
+      fitAddonRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -267,7 +316,7 @@ const TerminalInstance = forwardRef(({ session, isActive, onTerminalCommand, isL
   );
 });
 
-const Terminal = forwardRef(({ session, hideHeader, onStopLab, onBack, onClose, onTerminalCommand, isLabBusy, remainingTime, sessionEnded = false }: any, ref) => {
+const Terminal = forwardRef(({ session, hideHeader, isActive = true, onStopLab, onBack, onClose, onTerminalCommand, isLabBusy, remainingTime, sessionEnded = false }: any, ref) => {
   const [tabs, setTabs] = useState([
     { id: 'default', name: 'bash' }
   ]);
@@ -372,8 +421,9 @@ const Terminal = forwardRef(({ session, hideHeader, onStopLab, onBack, onClose, 
         {tabs.map((tab) => (
           <TerminalInstance
             key={tab.id}
+            tabId={tab.id}
             session={session}
-            isActive={activeTabId === tab.id}
+            isActive={isActive && activeTabId === tab.id}
             ref={activeTabId === tab.id ? activeInstanceRef : null}
             onTerminalCommand={onTerminalCommand}
             isLabBusy={isLabBusy}

@@ -21,7 +21,22 @@ import {
   updateLabStatusHandler,
   deleteLabHandler,
 } from "./handlers/labs.js";
+import {
+  adminListCategoriesHandler,
+  adminAvailableLabsHandler,
+  adminGetCategoryHandler,
+  adminCreateCategoryHandler,
+  adminUpdateCategoryHandler,
+  adminUpdateCategoryStatusHandler,
+  adminDeleteCategoryHandler,
+  adminAssignCategoryLabsHandler,
+  adminRemoveCategoryLabHandler,
+  publicCategoriesListHandler,
+} from "./handlers/labCategories.js";
 import { runtimeTypesListHandler } from "./handlers/runtimeTypes.js";
+import { chemistryAdminHandler } from "./handlers/chemistry.js";
+import { physicsAdminHandler } from "./handlers/physics.js";
+import { scienceAdminHandler } from "./handlers/science.js";
 import {
   universitiesListHandler,
   universitiesCreateHandler,
@@ -96,7 +111,29 @@ export function setupRoutes(app, apiPrefix) {
   router.get("/internal/labs/:labId/details", internalServiceAuthMiddleware, internalGetLabDetailsHandler);
   router.get("/internal/labs/:labId/details/files/:fileId", internalServiceAuthMiddleware, internalDownloadLabFileHandler);
 
-  // Public labs (for university catalog browsing — no auth required)
+  // ── Lab Categories (Owner — full CRUD & lab assignment) ───────
+  router.get("/admin/categories", authMiddleware, requireOwner, adminListCategoriesHandler);
+  router.get("/admin/categories/available-labs", authMiddleware, requireOwner, adminAvailableLabsHandler);
+  router.get("/admin/categories/:categoryId", authMiddleware, requireOwner, adminGetCategoryHandler);
+  router.post("/admin/categories", authMiddleware, requireOwner, adminCreateCategoryHandler);
+  router.put("/admin/categories/:categoryId", authMiddleware, requireOwner, adminUpdateCategoryHandler);
+  router.patch("/admin/categories/:categoryId/status", authMiddleware, requireOwner, adminUpdateCategoryStatusHandler);
+  router.delete("/admin/categories/:categoryId", authMiddleware, requireOwner, adminDeleteCategoryHandler);
+  router.post("/admin/categories/:categoryId/labs", authMiddleware, requireOwner, adminAssignCategoryLabsHandler);
+  router.put("/admin/categories/:categoryId/labs", authMiddleware, requireOwner, adminAssignCategoryLabsHandler);
+  router.delete("/admin/categories/:categoryId/labs/:labId", authMiddleware, requireOwner, adminRemoveCategoryLabHandler);
+
+  // ── Chemistry Virtual Laboratory (records live in the student backend) ──
+  router.all("/admin/chemistry/*", authMiddleware, requireOwner, chemistryAdminHandler);
+
+  // ── Physics Virtual Laboratory (records live in the student backend) ──
+  router.all("/admin/physics/*", authMiddleware, requireOwner, physicsAdminHandler);
+
+  // ── 3D Science Lab simulations: availability and descriptions (stored in the student backend) ──
+  router.all("/admin/science/*", authMiddleware, requireOwner, scienceAdminHandler);
+
+  // Public active categories & labs (for university catalog browsing — no auth required)
+  router.get("/categories", publicCategoriesListHandler);
   router.get("/labs", labsListHandler);
   router.get("/labs/:labId", labsGetHandler);
 

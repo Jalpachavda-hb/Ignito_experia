@@ -1,4 +1,4 @@
-/** Numeric LMS identifiers only. Auth0 subjects such as auth0|xxxx are never parsed. */
+/** Numeric LMS identifiers only. Text subjects (e.g. "lms|123") are never parsed. */
 export function numericLmsId(value) {
   if (value == null) return null;
   const text = String(value).trim();

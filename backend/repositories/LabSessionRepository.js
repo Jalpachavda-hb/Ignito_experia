@@ -1,19 +1,25 @@
 import pool from "../lib/mysql.js";
 
 class LabSessionRepository {
-  async findActiveSessionForUser(userId, tenantId, db = pool) {
+  async findActiveSessionForUser(userId, tenantId, db = pool, email = null) {
     if (!userId) return null;
     const uStr = String(userId);
+    const cleanEmail = email ? String(email).trim() : null;
     const [rows] = await db.query(
       `SELECT SessionId, TenantId, UserId, LabId, AllocatedCredits, AllocatedDurationMinutes,
               FinalCreditsConsumed, StartedAt, ExpiresAt, EndedAt, Status, TenMinuteWarningSent,
               TaskArn, ContainerId, RuntimeUrl, Subtype, CreatedAt, UpdatedAt
        FROM lab_sessions
-       WHERE (UserId = ? OR UserId = (SELECT UserId FROM Users WHERE Email = ? LIMIT 1))
+       WHERE (
+         UserId = ?
+         OR UserId = (SELECT UserId FROM Users WHERE Email = ? LIMIT 1)
+         OR UserId = (SELECT UserId FROM Users WHERE ExternalStudentId = ? LIMIT 1)
+         OR (? IS NOT NULL AND UserId = (SELECT UserId FROM Users WHERE LOWER(Email) = LOWER(?) LIMIT 1))
+       )
          AND (TenantId = ? OR TenantId IS NULL OR TenantId = 'DEFAULT' OR TenantId = 'DIRECT' OR TenantId = 'PLATFORM')
          AND Status IN ('STARTING', 'RUNNING', 'EXPIRING_SOON')
        ORDER BY CreatedAt DESC LIMIT 1`,
-      [uStr, uStr, tenantId || 'DEFAULT']
+      [uStr, uStr, uStr, cleanEmail, cleanEmail, tenantId || 'DEFAULT']
     );
     return rows[0] || null;
   }
@@ -126,6 +132,36 @@ class LabSessionRepository {
     }
   }
 
+  /**
+   * Record the lab access type (FREE / PAID) the session was started with. Best effort, like
+   * setEndReason: a database without the AccessType column yet must never break a start.
+   */
+  async setAccessType(sessionId, accessType, db = pool) {
+    if (!sessionId) return false;
+    try {
+      const [res] = await db.query(
+        `UPDATE lab_sessions SET AccessType = ? WHERE SessionId = ?`,
+        [accessType === "FREE" ? "FREE" : "PAID", sessionId]
+      );
+      return Boolean(res?.affectedRows);
+    } catch (err) {
+      console.warn(`[LabSessionRepository] Could not record access type for ${sessionId}: ${err.message}`);
+      return false;
+    }
+  }
+
+  /** "FREE" | "PAID" as stored for the session, or null (not recorded / column missing). */
+  async getAccessType(sessionId, db = pool) {
+    if (!sessionId) return null;
+    try {
+      const [rows] = await db.query(`SELECT AccessType FROM lab_sessions WHERE SessionId = ?`, [sessionId]);
+      const value = String(rows?.[0]?.AccessType || "").toUpperCase();
+      return value === "FREE" || value === "PAID" ? value : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   async extendSession({ sessionId, additionalCredits, additionalMinutes, newExpiresAt }, db = pool) {
     await db.query(
       `UPDATE lab_sessions
@@ -146,7 +182,7 @@ class LabSessionRepository {
       `SELECT SessionId, TenantId, UserId, LabId, AllocatedCredits, AllocatedDurationMinutes,
               StartedAt, ExpiresAt, TaskArn, Status
        FROM lab_sessions
-       WHERE Status IN ('STARTING', 'RUNNING', 'EXPIRING_SOON')
+       WHERE Status IN ('RUNNING', 'EXPIRING_SOON')
          AND ExpiresAt <= NOW()`
     );
     return rows;

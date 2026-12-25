@@ -1,10 +1,14 @@
 /**
- * Verifies LMS SSO tokens. A token is accepted only when its signature checks out:
- *   - HS256/384/512 with LMS_JWT_SECRET (only when that secret is configured), or
- *   - RS256/ES256 with the public keys (JWKS) of a trusted issuer.
+ * Verifies the JWT the LMS (.NET) sends when it launches Experia. A token is accepted only when its
+ * signature checks out:
+ *   - HS256/384/512 with LMS_JWT_SECRET (the LMS signing key), or
+ *   - RS256/ES256/PS256 with the public keys (JWKS) of a trusted issuer (LMS_SSO_ISSUERS).
  *
- * Trusted issuers: LMS_SSO_ISSUERS (comma separated), else https://{LMS_AUTH0_DOMAIN}/.
- * Optional: LMS_SSO_AUDIENCE (comma separated), LMS_SSO_CLOCK_TOLERANCE_SECONDS (default 60).
+ * LMS_JWT_SECRET_ENCODING=base64 when the LMS signs with Convert.FromBase64String(key)
+ * (default utf8, which matches Encoding.UTF8.GetBytes(key)).
+ * LMS_JWT_ISSUER / LMS_JWT_AUDIENCE (comma separated, exact values, as the LMS sets
+ * ValidIssuer / ValidAudience) are checked when set. LMS_SSO_AUDIENCE is an older alias of
+ * LMS_JWT_AUDIENCE. LMS_SSO_CLOCK_TOLERANCE_SECONDS defaults to 60.
  *
  * LMS_SSO_VERIFICATION=legacy-insecure restores the old decode-without-verify behaviour. It exists
  * only as an emergency switch while the LMS token contract is confirmed; every use is logged.
@@ -31,14 +35,22 @@ function normaliseIssuer(value) {
   return v.endsWith("/") ? v : `${v}/`;
 }
 
+function signingSecret(env) {
+  const raw = env.LMS_JWT_SECRET || "";
+  if (!raw) return "";
+  if (String(env.LMS_JWT_SECRET_ENCODING || "").trim().toLowerCase() === "base64") {
+    return Buffer.from(raw, "base64");
+  }
+  return raw;
+}
+
 export function ssoConfig(env = process.env) {
-  const issuers = list(env.LMS_SSO_ISSUERS).map(normaliseIssuer);
-  if (!issuers.length && env.LMS_AUTH0_DOMAIN) issuers.push(normaliseIssuer(env.LMS_AUTH0_DOMAIN));
   return {
     mode: String(env.LMS_SSO_VERIFICATION || "strict").trim().toLowerCase(),
-    secret: env.LMS_JWT_SECRET || "",
-    issuers,
-    audiences: list(env.LMS_SSO_AUDIENCE),
+    secret: signingSecret(env),
+    issuers: list(env.LMS_SSO_ISSUERS).map(normaliseIssuer),
+    hsIssuers: list(env.LMS_JWT_ISSUER),
+    audiences: list(env.LMS_JWT_AUDIENCE || env.LMS_SSO_AUDIENCE),
     clockTolerance: Number(env.LMS_SSO_CLOCK_TOLERANCE_SECONDS || 60),
   };
 }
@@ -85,6 +97,12 @@ function verifyOptions(cfg, algorithms) {
   return opts;
 }
 
+function hsVerifyOptions(cfg) {
+  const opts = verifyOptions(cfg, ["HS256", "HS384", "HS512"]);
+  if (cfg.hsIssuers.length) opts.issuer = cfg.hsIssuers;
+  return opts;
+}
+
 /**
  * @returns {Promise<object>} verified payload
  */
@@ -100,7 +118,7 @@ export async function verifyLmsSsoToken(token, { env = process.env, fetchImpl = 
     console.error("[LmsSso] LMS_SSO_VERIFICATION=legacy-insecure: accepting an UNVERIFIED LMS token. Configure JWKS/secret and remove this setting.");
     if (cfg.secret && alg.startsWith("HS")) {
       try {
-        return jwt.verify(token, cfg.secret, verifyOptions(cfg, ["HS256", "HS384", "HS512"]));
+        return jwt.verify(token, cfg.secret, hsVerifyOptions(cfg));
       } catch {
         /* fall through to legacy decode */
       }
@@ -109,9 +127,12 @@ export async function verifyLmsSsoToken(token, { env = process.env, fetchImpl = 
   }
 
   if (alg.startsWith("HS")) {
-    if (!cfg.secret) throw unauthorized("LMS token signature cannot be verified");
+    if (!cfg.secret || !cfg.secret.length) {
+      console.error("[LmsSso] LMS token is HS-signed but LMS_JWT_SECRET is not set.");
+      throw unauthorized("LMS token signature cannot be verified");
+    }
     try {
-      return jwt.verify(token, cfg.secret, verifyOptions(cfg, ["HS256", "HS384", "HS512"]));
+      return jwt.verify(token, cfg.secret, hsVerifyOptions(cfg));
     } catch (err) {
       throw unauthorized(`LMS token verification failed: ${err.message}`);
     }

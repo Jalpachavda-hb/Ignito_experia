@@ -1,48 +1,79 @@
 import path from "path";
+import { canonicalLabType } from "../lib/labTypeMapper.js";
+
+const LAB_EXTENSION_RULES = {
+  python: { name: "Python Programming Lab", extensions: ["py"] },
+  java: { name: "Java Lab", extensions: ["java"] },
+  agilemethodology: { name: "Agile Methodology", extensions: ["java"] },
+  agile: { name: "Agile Methodology", extensions: ["java"] },
+  android: { name: "Fundamental of Mobile (Android Lab)", extensions: ["java", "kt", "xml", "gradle", "properties", "sh", "json"] },
+  "android-emulator": { name: "Mobile Application with Emulator", extensions: ["java", "kt", "xml", "gradle", "properties", "sh", "json"] },
+  mobile: { name: "Fundamental of Mobile (Android Lab)", extensions: ["java", "kt", "xml", "gradle", "properties", "sh", "json"] },
+  bigdata: { name: "Big Data Lab", extensions: ["py", "java", "csv", "txt", "jar", "xml", "sh", "json", "log", "parquet", "avro", "orc"] },
+  hadoop: { name: "Apache Hadoop Lab", extensions: ["py", "java", "csv", "txt", "jar", "xml", "sh", "json", "log", "parquet", "avro", "orc"] },
+  spark: { name: "Apache Spark Lab", extensions: ["py", "java", "sql", "csv", "json", "parquet", "txt", "sh", "md"] },
+  kafka: { name: "Apache Kafka Lab", extensions: ["py", "java", "sh", "properties", "json", "txt", "md"] },
+  linux: { name: "Linux Lab", extensions: ["sh", "txt", "text", "bash", "cfg", "conf", "json", "py", "c", ""] },
+  redhat: { name: "Red Hat Linux Lab", extensions: ["sh", "txt", "text", "bash", "cfg", "conf", "json", "py", ""] },
+  kali: { name: "Kali Linux Lab", extensions: ["sh", "txt", "text", "bash", "cfg", "conf", "json", "py", ""] },
+  "shell-scripting": { name: "Shell Scripting Lab", extensions: ["sh", "bash", "zsh", "bats", "txt", "text", "cfg", "conf", "json", "md", ""] },
+  dotnet: { name: ".NET Lab", extensions: ["cs", "cshtml", "razor", "json", "xml", "csproj", "sln", "css", "js", "html", "txt", "config", "props"] },
+  csharp: { name: "C# Programming Lab", extensions: ["cs", "csproj", "json", "txt", "md"] },
+  c: { name: "C Programming Lab", extensions: ["c", "h", "txt", "md", "makefile"] },
+  cpp: { name: "C++ Programming Lab", extensions: ["cpp", "cc", "cxx", "hpp", "h", "txt", "md", "makefile"] },
+  dsa: { name: "Data Structures & Algorithms Lab", extensions: ["cpp", "c", "cc", "cxx", "h", "hpp", "java", "py", "txt", "md"] },
+  oop: { name: "Object-Oriented Programming Lab", extensions: ["java", "cpp", "cc", "cxx", "h", "hpp", "py", "txt", "md"] },
+  "php-laravel": { name: "PHP & Laravel Development Lab", extensions: ["php", "html", "css", "js", "json", "sql", "xml", "env", "sh", "txt", "md"] },
+  react: { name: "React.js Development Lab", extensions: ["jsx", "tsx", "js", "ts", "css", "scss", "html", "json", "md", "txt"] },
+  nodejs: { name: "Node.js Development Lab", extensions: ["js", "ts", "mjs", "cjs", "json", "sh", "md", "txt"] },
+  flutter: { name: "Flutter Development Lab", extensions: ["dart", "yaml", "yml", "json", "md", "txt"] },
+  matlab: { name: "MATLAB Programming Lab", extensions: ["m", "csv", "txt", "md"] },
+  datascience: { name: "Data Science-I", extensions: ["py", "csv", "json", "xlsx", "txt", "md", "html", "png"] },
+  "probability-statistics": { name: "Probability & Statistics Lab", extensions: ["py", "csv", "json", "xlsx", "txt", "md", "html", "png"] },
+  "statistical-computing": { name: "Statistical Computing Lab", extensions: ["py", "csv", "json", "xlsx", "txt", "md", "html", "png"] },
+  ai: { name: "Artificial Intelligence Lab", extensions: ["py", "csv", "json", "xlsx", "txt", "md", "html", "png"] },
+  ml: { name: "Machine Learning Lab", extensions: ["py", "csv", "json", "xlsx", "txt", "md", "html", "png"] },
+  "deep-learning": { name: "Deep Learning Lab", extensions: ["py", "csv", "json", "xlsx", "txt", "md", "html", "png"] },
+  "data-analytics": { name: "Data Analytics Lab", extensions: ["py", "csv", "json", "xlsx", "txt", "md", "html", "png"] },
+  "data-visualization": { name: "Data Visualization Lab", extensions: ["py", "csv", "json", "xlsx", "txt", "md", "html", "png"] },
+  r: { name: "R Programming Lab", extensions: ["r", "csv", "json", "txt", "md"] },
+  kubernetes: { name: "Kubernetes Lab", extensions: ["yaml", "yml", "json", "sh", "tpl", "txt", "md"] },
+  terraform: { name: "Terraform Lab", extensions: ["tf", "tfvars", "hcl", "json", "sh", "txt", "md"] },
+  jenkins: { name: "Jenkins Lab", extensions: ["jenkinsfile", "groovy", "sh", "yaml", "yml", "json", "txt", "md"] },
+  ansible: { name: "Ansible Lab", extensions: ["yml", "yaml", "ini", "cfg", "j2", "sh", "json", "txt", "md"] },
+  cicd: { name: "CI/CD Pipelines Lab", extensions: ["yml", "yaml", "py", "sh", "json", "toml", "makefile", "txt", "md"] },
+  docker: { name: "Docker & Containerization Lab", extensions: ["dockerfile", "yml", "yaml", "sh", "dockerignore", "json", "txt", "md"] },
+  mysql: { name: "DBMS & SQL Lab (MySQL)", extensions: ["sql", "txt", "md"] },
+  postgres: { name: "DBMS & SQL Lab (PostgreSQL)", extensions: ["sql", "txt", "md"] },
+  oracle: { name: "DBMS & SQL Lab (Oracle)", extensions: ["sql", "txt", "md"] },
+  dbms: { name: "DBMS & SQL Lab", extensions: ["sql", "txt", "md"] },
+};
 
 /**
  * Validates a file's extension and matches its contents against language rules.
  * Returns { valid: true } or { valid: false, error: string }.
  */
 export const validateFile = (filePath, content, labIdOrType, options = {}) => {
-  const ext = filePath.split('.').pop()?.toLowerCase();
-  const idOrType = (labIdOrType || '').toLowerCase();
+  const baseName = path.posix.basename(String(filePath || "").replace(/\\/g, "/")).toLowerCase();
+  const dotIdx = baseName.lastIndexOf(".");
+  const ext = dotIdx >= 0 ? baseName.slice(dotIdx + 1) : baseName;
+  const resolvedType = canonicalLabType(labIdOrType || "");
 
   // 1. Identify the Lab Group & Extension validation
-  let allowedExtensions = [];
-  let courseName = "";
-
-  if (idOrType.includes('python')) {
-    allowedExtensions = ['py'];
-    courseName = "Python Programming Lab";
-  } else if (idOrType.includes('java') || idOrType.includes('agile')) {
-    allowedExtensions = ['java'];
-    courseName = "Java Lab";
-  } else if (idOrType.includes('android') || idOrType.includes('mobile')) {
-    allowedExtensions = ['java', 'xml', 'gradle', 'properties', 'sh'];
-    courseName = "Fundamental of Mobile (Android Lab)";
-  } else if (idOrType.includes('bigdata') || idOrType.includes('big-data') || idOrType.includes('hadoop') || idOrType.includes('analytics')) {
-    allowedExtensions = ['py', 'java', 'csv', 'txt', 'jar', 'xml', 'sh', 'json', 'log', 'parquet', 'avro', 'orc'];
-    courseName = "Big Data Lab";
-  } else if (idOrType.includes('linux') || idOrType.includes('shell')) {
-    allowedExtensions = ['sh', 'txt', 'text', 'bash', 'cfg', 'conf', 'json', ''];
-    courseName = "Linux Lab";
-  } else if (
-    idOrType.includes('dotnet') ||
-    idOrType.includes('csharp') ||
-    idOrType === 'cs' ||
-    idOrType === 'c#'
-  ) {
-    allowedExtensions = ['cs', 'cshtml', 'razor', 'json', 'xml', 'csproj', 'sln', 'css', 'js', 'html', 'txt', 'config', 'props'];
-    courseName = ".NET Lab";
-  }
+  const rule = LAB_EXTENSION_RULES[resolvedType] || LAB_EXTENSION_RULES[String(labIdOrType || "").toLowerCase()] || null;
+  const allowedExtensions = rule?.extensions || [];
+  const courseName = rule?.name || "";
 
   // If a lab group is identified, validate the extension
   if (allowedExtensions.length > 0) {
-    if (ext !== undefined && !allowedExtensions.includes(ext)) {
+    const allowed =
+      allowedExtensions.includes(ext) ||
+      (dotIdx < 0 && allowedExtensions.includes("")) ||
+      (allowedExtensions.includes("dockerfile") && baseName.startsWith("dockerfile."));
+    if (!allowed) {
       return {
         valid: false,
-        error: `Validation Error: Invalid file extension .${ext}. Only the following extensions are allowed for ${courseName}: ${allowedExtensions.map(e => `.${e}`).join(', ')}`
+        error: `Validation Error: Invalid file extension .${ext}. Only the following extensions are allowed for ${courseName}: ${allowedExtensions.filter(Boolean).map(e => `.${e}`).join(', ')}`
       };
     }
   }

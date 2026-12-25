@@ -1,6 +1,9 @@
 import pool from "../lib/mysql.js";
 import runtimeStopService from "../services/RuntimeStopService.js";
 import notificationService from "../services/NotificationService.js";
+import usageBillingService from "../services/UsageBillingService.js";
+import labSessionRepository from "../repositories/LabSessionRepository.js";
+import { END_REASONS } from "../lib/sessionEndReason.js";
 
 class SessionExpiryWorker {
   constructor() {
@@ -40,50 +43,60 @@ class SessionExpiryWorker {
         console.log(`[SessionExpiryWorker] Found ${expiredSessions.length} expired session(s) past TokenExpiryAt.`);
 
         for (const session of expiredSessions) {
-          const connection = await pool.getConnection();
-          await connection.beginTransaction();
-
           try {
-            // Lock session row to prevent race conditions
-            const [locked] = await connection.query(
-              `SELECT SessionId, Status FROM lab_sessions WHERE SessionId = ? FOR UPDATE`,
-              [session.SessionId]
-            );
+            // Deduct remaining consumed tokens BEFORE locking/marking STOPPING so billing sees RUNNING/EXPIRING_SOON.
+            await usageBillingService.finalizeSessionBilling(session.SessionId, { expiredByTimeout: true }).catch((billErr) => {
+              console.warn(`[SessionExpiryWorker] Billing finalization warning for ${session.SessionId}:`, billErr.message);
+            });
+            await Promise.resolve(labSessionRepository.setEndReason?.(session.SessionId, END_REASONS.TOKENS_EXHAUSTED)).catch(() => false);
 
-            if (locked[0] && ['RUNNING', 'EXPIRING_SOON'].includes(locked[0].Status)) {
-              await connection.query(
-                `UPDATE lab_sessions
-                 SET Status = 'STOPPING',
-                     EndedAt = NOW(),
-                     UpdatedAt = CURRENT_TIMESTAMP
-                 WHERE SessionId = ?`,
+            const connection = await pool.getConnection();
+            await connection.beginTransaction();
+
+            try {
+              // Lock session row to prevent race conditions
+              const [locked] = await connection.query(
+                `SELECT SessionId, Status FROM lab_sessions WHERE SessionId = ? FOR UPDATE`,
                 [session.SessionId]
               );
 
-              await connection.commit();
+              if (locked[0] && ['RUNNING', 'EXPIRING_SOON', 'STOPPING'].includes(locked[0].Status)) {
+                await connection.query(
+                  `UPDATE lab_sessions
+                   SET Status = 'EXPIRED',
+                       EndedAt = COALESCE(EndedAt, NOW()),
+                       UpdatedAt = CURRENT_TIMESTAMP
+                   WHERE SessionId = ?`,
+                  [session.SessionId]
+                );
 
-              console.log(`[SessionExpiryWorker] Transitioned session ${session.SessionId} to STOPPING (Token Expiry).`);
+                await connection.commit();
 
-              // Real-time Notification
-              notificationService.emitTokenExhausted({
-                tenantId: session.TenantId,
-                studentId: session.UserId,
-                labId: session.LabId,
-                sessionId: session.SessionId
-              });
+                console.log(`[SessionExpiryWorker] Transitioned session ${session.SessionId} to EXPIRED (Token Expiry).`);
 
-              // Trigger ECS runtime stop
-              runtimeStopService.processStop(session.SessionId).catch((err) => {
-                console.error(`[SessionExpiryWorker] Error stopping containers for session ${session.SessionId}:`, err);
-              });
-            } else {
+                // Real-time Notification
+                notificationService.emitTokenExhausted({
+                  tenantId: session.TenantId,
+                  studentId: session.UserId,
+                  labId: session.LabId,
+                  sessionId: session.SessionId
+                });
+
+                // Trigger ECS runtime stop
+                runtimeStopService.processStop(session.SessionId).catch((err) => {
+                  console.error(`[SessionExpiryWorker] Error stopping containers for session ${session.SessionId}:`, err);
+                });
+              } else {
+                await connection.rollback();
+              }
+            } catch (sessionErr) {
               await connection.rollback();
+              console.error(`[SessionExpiryWorker] Error processing session ${session.SessionId}:`, sessionErr);
+            } finally {
+              connection.release();
             }
-          } catch (sessionErr) {
-            await connection.rollback();
-            console.error(`[SessionExpiryWorker] Error processing session ${session.SessionId}:`, sessionErr);
-          } finally {
-            connection.release();
+          } catch (outerErr) {
+            console.error(`[SessionExpiryWorker] Unexpected session error for ${session.SessionId}:`, outerErr);
           }
         }
       }

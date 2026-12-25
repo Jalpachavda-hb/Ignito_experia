@@ -1,4 +1,7 @@
 import { createHandler } from "./lib/apigw.js";
+import { CHEMISTRY_ROUTES } from "./handlers/chemistry.js";
+import { PHYSICS_ROUTES } from "./handlers/physics.js";
+import { SCIENCE_ROUTES } from "./handlers/science.js";
 import { healthHandler, databaseHealthHandler } from "./handlers/health.js";
 import {
   authRegisterHandler,
@@ -32,6 +35,11 @@ import {
   labDetailsHandler,
   labDetailFileHandler,
 } from "./handlers/labs.js";
+import {
+  categoriesListHandler,
+  categoriesCountsHandler,
+  categoryLabsHandler,
+} from "./handlers/categories.js";
 import {
   awsLabsListHandler,
   awsLabsStartHandler,
@@ -209,6 +217,9 @@ export const ROUTES = [
   // Labs (Read-only for VLab Platform; Write/Management belongs exclusively to Owner Platform)
   { method: "GET", path: "/admin/labs", handler: labsAdminListHandler, auth: true },
   { method: "GET", path: "/admin/labs/:labId", handler: labsGetHandler, auth: true },
+  { method: "GET", path: "/categories", handler: categoriesListHandler, auth: true },
+  { method: "GET", path: "/categories/counts", handler: categoriesCountsHandler, auth: true },
+  { method: "GET", path: "/categories/:categoryId/labs", handler: categoryLabsHandler, auth: true },
   { method: "GET", path: "/labs", handler: labsListHandler, auth: true },
   // AWS console labs (docs/aws-console-labs.md)
   { method: "GET", path: "/aws-labs", handler: awsLabsListHandler, auth: true },
@@ -330,6 +341,15 @@ export const ROUTES = [
   { method: "GET", path: "/student/labs/:labId/tokens", handler: studentLabSingleTokenBalanceHandler, auth: true },
   { method: "GET", path: "/student/lab-token-packages", handler: studentAvailableTokenPackagesHandler, auth: true },
   { method: "GET", path: "/student/lab-token-usage", handler: studentLabTokenUsageHandler, auth: true },
+
+  // Chemistry Virtual Laboratory (browser simulation; no containers)
+  ...CHEMISTRY_ROUTES,
+
+  // Physics Virtual Laboratory (3D browser simulation; no containers, no assessments)
+  ...PHYSICS_ROUTES,
+
+  // 3D Science Lab (Chemistry + Physics WebGL simulations): owner availability/description overrides only
+  ...SCIENCE_ROUTES,
 ];
 
 export const lambdaHandlers = Object.fromEntries(

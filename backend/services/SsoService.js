@@ -20,6 +20,7 @@ import {
 } from "../lib/studentAccess.js";
 
 import { verifyLmsSsoToken } from "../lib/lmsSsoVerifier.js";
+import { readLmsClaims } from "../lib/lmsClaims.js";
 
 function cleanId(value) {
   const text = value == null ? "" : String(value).trim();
@@ -129,28 +130,28 @@ class SsoService {
       throw unauthorized("Invalid LMS token payload");
     }
 
-    const providerSubject = decodedToken.sub || decodedToken.user_id || decodedToken.id;
-    if (!providerSubject) throw unauthorized("LMS token must contain a Subject (sub)");
+    // Student details come from the signed token (.NET claim names included); see lib/lmsClaims.js.
+    const claims = readLmsClaims(decodedToken);
+    const providerSubject = claims.subject || claims.studentId || claims.admissionId || claims.email;
+    if (!providerSubject) throw unauthorized("LMS token must identify the student (sub, studentId or email)");
 
     // Identity binding: ids inside the signed token always win. Ids from the request body are only
     // hints, and must not contradict the token (otherwise one student could sign in as another).
-    const tokenAdmissionId = cleanId(decodedToken.studentDegreeAdmissionId || decodedToken.admissionId);
-    const tokenStudentId = cleanId(
-      decodedToken.studentId || decodedToken.studentID || decodedToken.StudentId || decodedToken.student_id || decodedToken.lmsStudentId
-    );
+    const tokenAdmissionId = cleanId(claims.admissionId);
+    const tokenStudentId = cleanId(claims.studentId);
     const bodyAdmissionId = cleanId(studentDegreeAdmissionId);
     const bodyStudentId = cleanId(studentId);
     if ((tokenAdmissionId && bodyAdmissionId && tokenAdmissionId !== bodyAdmissionId) ||
         (tokenStudentId && bodyStudentId && tokenStudentId !== bodyStudentId)) {
       throw unauthorized("The student id in the request does not match the LMS sign-in token.");
     }
-    const tokenEmail = String(decodedToken.email || "").trim().toLowerCase();
+    const tokenEmail = claims.email || "";
     const idsFromBodyOnly = !tokenAdmissionId && !tokenStudentId && Boolean(bodyAdmissionId || bodyStudentId);
     const admissionId = tokenAdmissionId || bodyAdmissionId;
-    const requestSlug = String(slug || decodedToken.tenantSlug || decodedToken.slug || decodedToken.universitySlug || "").trim().toLowerCase();
+    const requestSlug = String(slug || claims.tenantSlug || "").trim().toLowerCase();
     const tenant = await resolvePortalTenant({
       slug: requestSlug,
-      tenantId: decodedToken.tenantId || decodedToken.universityId || null,
+      tenantId: claims.tenantId || null,
       host,
     });
     if (!tenant?.TenantId) {
@@ -163,7 +164,7 @@ class SsoService {
       slug: requestSlug || tenant.Slug,
       host: host || ""
     });
-    const provider = await loadLmsProvider(null, tenant, decodedToken.provider || null);
+    const provider = await loadLmsProvider(null, tenant, claims.provider || null);
     const hintedStudentId = tokenStudentId || bodyStudentId || null;
 
     let externalProfile = null;
@@ -206,14 +207,14 @@ class SsoService {
     const storedAdmissionId = admissionId != null && String(admissionId).trim() ? String(admissionId).trim() : null;
     const storedExternalId = storedStudentId || storedAdmissionId || String(providerSubject);
 
-    const replayId = String(decodedToken.jti || decodedToken.nonce || `${providerSubject}_${decodedToken.iat || Date.now()}`).slice(0, 255);
+    const replayId = String(claims.replayId || `${providerSubject}_${decodedToken.iat || Date.now()}`).slice(0, 255);
     // The signed token's email is the account key when present; the LMS profile email is the fallback.
-    let email = (tokenEmail || externalProfile?.email || decodedToken.preferred_username || "").trim().toLowerCase();
+    let email = String(tokenEmail || externalProfile?.email || "").trim().toLowerCase();
     if (!email.includes("@")) {
       const safeSubject = String(providerSubject).replace(/[^a-z0-9._-]/gi, "").slice(0, 48) || "student";
       email = `${safeSubject}@sso.experia.local`;
     }
-    const fullName = (externalProfile?.applicantFullName || decodedToken.name || decodedToken.fullName || `${decodedToken.firstName || ''} ${decodedToken.lastName || ''}`.trim() || 'LMS Student').trim();
+    const fullName = String(claims.name || externalProfile?.applicantFullName || "LMS Student").trim();
 
     const connection = await pool.getConnection();
     await connection.beginTransaction();
@@ -397,16 +398,16 @@ class SsoService {
         }).catch(err => console.error("Audit log failed:", err));
       }
 
-      const extMobile = externalProfile?.mobile || null;
-      const extAltMobile = externalProfile?.alternateMobile || null;
-      const extGender = externalProfile?.gender || null;
-      const extDob = externalProfile?.dateOfBirth || null;
-      const extAddress = externalProfile?.address || null;
+      // Token claims first; the LMS profile API only fills what the token leaves out.
+      const extMobile = claims.mobile || externalProfile?.mobile || null;
+      const extAltMobile = claims.alternateMobile || externalProfile?.alternateMobile || null;
+      const extGender = claims.gender || externalProfile?.gender || null;
+      const extDob = claims.dateOfBirth || externalProfile?.dateOfBirth || null;
+      const extAddress = claims.address || externalProfile?.address || null;
+      const rawImage = claims.profileImage || externalProfile?.studentProfileImage || null;
       const lmsImageBase = (process.env.LMS_API_BASE_URL || "").replace(/\/$/, "");
-      const extImage = externalProfile?.studentProfileImage
-        ? (externalProfile.studentProfileImage.startsWith("http") || !lmsImageBase
-            ? externalProfile.studentProfileImage
-            : lmsImageBase + externalProfile.studentProfileImage)
+      const extImage = rawImage
+        ? (rawImage.startsWith("http") || !lmsImageBase ? rawImage : lmsImageBase + rawImage)
         : null;
       let purchasedProgrammes = [];
       if (storedStudentId) {
@@ -424,13 +425,25 @@ class SsoService {
           console.warn("[SsoService] purchased programmes skipped:", err.message);
         }
       }
+      const profileProgrammes = Array.isArray(externalProfile?.enrollmentnumberprogrammenamelist)
+        ? [...externalProfile.enrollmentnumberprogrammenamelist]
+        : [];
+      // A programme named in the token still shows when the LMS profile API gave nothing.
+      if (claims.programmeName && !profileProgrammes.length && !purchasedProgrammes.length) {
+        profileProgrammes.push({
+          programmeName: claims.programmeName,
+          programmeId: claims.programmeId,
+          enrollmentNumber: claims.enrollmentNumber,
+          currentSemester: claims.currentSemester,
+        });
+      }
       const extProgrammes = mergeProgrammes(
-        Array.isArray(externalProfile?.enrollmentnumberprogrammenamelist) ? externalProfile.enrollmentnumberprogrammenamelist : [],
+        profileProgrammes,
         purchasedProgrammes.length ? { programmeList: purchasedProgrammes } : null
       );
-      const extEnrollment = extProgrammes[0]?.enrollmentNumber || null;
-      const extProgramName = extProgrammes[0]?.programmeName || null;
-      const extCurrentSemester = extProgrammes[0]?.currentSemester || null;
+      const extEnrollment = claims.enrollmentNumber || extProgrammes[0]?.enrollmentNumber || null;
+      const extProgramName = claims.programmeName || extProgrammes[0]?.programmeName || null;
+      const extCurrentSemester = claims.currentSemester || extProgrammes[0]?.currentSemester || null;
 
       // Return real LMS profile authentication result
       return {
@@ -441,20 +454,20 @@ class SsoService {
           email,
           name: fullName,
           fullName: fullName,
-          applicantFullName: externalProfile?.applicantFullName || fullName,
+          applicantFullName: fullName,
           mobile: extMobile,
           alternateMobile: extAltMobile,
           gender: extGender,
           dateOfBirth: extDob,
           address: extAddress,
           profileImage: extImage,
-          studentProfileImage: externalProfile?.studentProfileImage || null,
+          studentProfileImage: rawImage,
           programmesList: extProgrammes,
           enrollmentNumber: extEnrollment,
           studentCode: extEnrollment,
           programName: extProgramName,
           currentSemester: extCurrentSemester,
-          collegeName: tenant?.Name || null,
+          collegeName: claims.collegeName || tenant?.Name || null,
           tenantSlug: tenant?.Slug || null,
           tenantName: tenant?.Name || null,
           role: "Student",

@@ -2,6 +2,9 @@ import http from "node:http";
 import { getContainerPort, getContainerHost } from "../lib/labTools.js";
 import { ENV } from "../config/env.js";
 import { PYTHON_PLOT_HOOK_CODE } from "../lib/pythonPlotHook.js";
+import { wrapOctaveCode } from "../lib/octavePlotHook.js";
+import { buildOracleSqlRunnerScript, isOracleSqlPayload } from "../lib/oracleSqlRunner.js";
+import { toWorkspacePath } from "../lib/workspacePath.js";
 import { cleanDotnetOutput } from "./executeCommandService.js";
 
 // POST JSON over plain http. Node's global fetch (undici) cuts responses after 300 s
@@ -32,9 +35,24 @@ const postJsonNoIdleLimit = (url, headers, payload, signal) =>
     req.end(body);
   });
 
+// Heavy ML/DL/CNN workloads run on CPU-only Fargate tasks and can take longer than 6 minutes.
+const LONG_COMPUTE_LAB_TYPES = new Set([
+  "deep-learning",
+  "ml",
+  "ai",
+  "datascience",
+  "data-science",
+  "data-analytics",
+]);
+
 // Container execution limit (what the student gets) and how long the backend waits for it.
-export const getRunTimeouts = () => {
-  const containerMs = ENV.runTimeoutMs || ENV.executeCommandTimeout || 360000;
+export const getRunTimeouts = (labType = null) => {
+  const explicit = process.env.RUN_TIMEOUT_MS || process.env.EXECUTE_COMMAND_TIMEOUT;
+  const lt = String(labType || "").toLowerCase().trim();
+  const defaultMs = LONG_COMPUTE_LAB_TYPES.has(lt)
+    ? 1200000
+    : (ENV.runTimeoutMs || ENV.executeCommandTimeout || 360000);
+  const containerMs = explicit ? Number(explicit) : defaultMs;
   return { containerMs, backendMs: containerMs + (ENV.runHttpGraceMs ?? 30000) };
 };
 
@@ -44,6 +62,24 @@ const CONNECT_PHASE_CODES = new Set(["ECONNREFUSED", "EHOSTUNREACH", "ENETUNREAC
 const isConnectPhaseError = (err) => {
   const code = err?.cause?.code || err?.code;
   return CONNECT_PHASE_CODES.has(code) || /ECONNREFUSED/.test(err?.message || "");
+};
+
+/**
+ * Combines primary error, syntax/runtime error, and stderr without duplicating identical text,
+ * so generic messages (e.g. "javac failed") never hide the compiler diagnostic in stderr/syntaxError.
+ */
+const mergeExecutionError = (...parts) => {
+  let combined = "";
+  for (const raw of parts) {
+    const text = typeof raw === "string" ? raw.trim() : "";
+    if (!text) continue;
+    if (!combined) {
+      combined = text;
+    } else if (!combined.includes(text)) {
+      combined = `${combined}\n${text}`;
+    }
+  }
+  return combined || null;
 };
 
 /**
@@ -112,7 +148,7 @@ export const executeCode = async (session, payload, options = {}) => {
   }
 
   // 4. Send request to the container via the private network
-  const { containerMs, backendMs } = getRunTimeouts();
+  const { containerMs, backendMs } = getRunTimeouts(payload?.labType || session?.labType);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), backendMs);
 
@@ -127,18 +163,66 @@ export const executeCode = async (session, payload, options = {}) => {
     console.log(`[ExecutionService] Sending POST request to resolved endpoint: ${baseUrl}${endpoint} (RunId: ${runId})`);
 
     let execContent = payload.content || payload.code || "";
+    let execPath = payload.path;
+    let execLanguage = payload.language;
+    let execLabType = payload.labType;
     const isPython = payload.language === "python" || (payload.path && payload.path.endsWith(".py"));
-    if (isPython && !execContent.includes("_vlab_emit_html")) {
-      const pythonHookInline = `exec(compile(${JSON.stringify(PYTHON_PLOT_HOOK_CODE)}, '<vlab_init>', 'exec'))\n`;
-      execContent = pythonHookInline + execContent;
+    const isInternalPy =
+      String(payload.path || "").includes(".vlab_tmp") ||
+      payload.path === "/workspace/.hadoop_wrapper.py";
+    if (isPython && !isInternalPy && !execContent.includes("_vlab_emit_html")) {
+      // Run via a hidden temp runner path so lab_server.py never overwrites the student's .py file with the plot hook.
+      let targetContainerPath = "/tmp/workspace/workspace/main.py";
+      let targetWorkspaceFallback = "/workspace/main.py";
+      try {
+        const located = toWorkspacePath(payload.path || "/workspace/main.py");
+        targetContainerPath = located.containerPath;
+        targetWorkspaceFallback = `/workspace/${located.relative}`;
+      } catch (_) {}
+      execContent = [
+        `exec(compile(${JSON.stringify(PYTHON_PLOT_HOOK_CODE)}, '<vlab_init>', 'exec'))`,
+        `import os, sys`,
+        `_vlab_target = ${JSON.stringify(targetContainerPath)}`,
+        `if not os.path.isfile(_vlab_target) and os.path.isfile(${JSON.stringify(targetWorkspaceFallback)}):`,
+        `    _vlab_target = ${JSON.stringify(targetWorkspaceFallback)}`,
+        `_vlab_dir = os.path.dirname(_vlab_target)`,
+        `if _vlab_dir and os.path.isdir(_vlab_dir):`,
+        `    os.chdir(_vlab_dir)`,
+        `    if _vlab_dir not in sys.path:`,
+        `        sys.path.insert(0, _vlab_dir)`,
+        `_vlab_ns = {"__name__": "__main__", "__file__": _vlab_target}`,
+        `exec(compile(${JSON.stringify(execContent)}, _vlab_target, "exec"), _vlab_ns)`,
+        "",
+      ].join("\n");
+      execPath = "/workspace/.vlab_tmp/run_py.py";
+    }
+    const isMatlab =
+      payload.language === "matlab" ||
+      payload.labType === "matlab" ||
+      (payload.path && payload.path.toLowerCase().endsWith(".m"));
+    if (isMatlab) {
+      execContent = wrapOctaveCode(execContent);
+    }
+    const isShell =
+      payload.language === "shell" ||
+      payload.language === "bash" ||
+      /\.(?:sh|bash|zsh|bats)$/i.test(payload.path || "");
+    if (isShell && typeof execContent === "string") {
+      execContent = execContent.replace(/\r\n/g, "\n");
+    }
+    if (isOracleSqlPayload({ labType: payload.labType || session?.labType, labId: session?.labId, language: payload.language, path: payload.path })) {
+      execContent = buildOracleSqlRunnerScript(execContent);
+      execPath = "/workspace/.vlab_tmp/run_oracle.sh";
+      execLanguage = "shell";
+      execLabType = "linux";
     }
 
     const response = await postJsonNoIdleLimit(`${baseUrl}${endpoint}`, headers, {
-      path: payload.path,
+      path: execPath,
       content: execContent,
-      language: payload.language,
+      language: execLanguage,
       stdin: payload.stdin || "",
-      labType: payload.labType,
+      labType: execLabType,
       sessionId: session.sessionId,
       timeout: containerMs,
       timeoutMs: containerMs,
@@ -153,16 +237,21 @@ export const executeCode = async (session, payload, options = {}) => {
         parsedJson = JSON.parse(errorText);
       } catch (_) {}
 
-      if (parsedJson && typeof parsedJson === "object" && (parsedJson.output !== undefined || parsedJson.error !== undefined || parsedJson.runtimeError !== undefined)) {
+      if (parsedJson && typeof parsedJson === "object" && (parsedJson.output !== undefined || parsedJson.error !== undefined || parsedJson.runtimeError !== undefined || parsedJson.syntaxError !== undefined || parsedJson.stderr !== undefined)) {
+        const cleanErr = parsedJson.error ? cleanDotnetOutput(parsedJson.error) : "";
+        const cleanSyntaxErr = parsedJson.syntaxError ? cleanDotnetOutput(parsedJson.syntaxError) : "";
+        const cleanRuntimeErr = parsedJson.runtimeError ? cleanDotnetOutput(parsedJson.runtimeError) : "";
+        const cleanStderr = typeof parsedJson.stderr === "string" ? cleanDotnetOutput(parsedJson.stderr) : "";
         return {
           success: false,
           status: "FAILED",
           runId,
           output: parsedJson.output || "",
           plotHtml: null,
-          error: parsedJson.error || parsedJson.runtimeError || parsedJson.syntaxError || `Execution error (HTTP ${response.status})`,
-          syntaxError: parsedJson.syntaxError || "",
-          runtimeError: parsedJson.runtimeError || "",
+          error: mergeExecutionError(cleanErr, cleanSyntaxErr, cleanRuntimeErr, cleanStderr) || `Execution error (HTTP ${response.status})`,
+          syntaxError: cleanSyntaxErr,
+          runtimeError: cleanRuntimeErr,
+          ...(cleanStderr ? { stderr: cleanStderr } : {}),
         };
       }
 
@@ -248,8 +337,13 @@ export const executeCode = async (session, payload, options = {}) => {
     const cleanErr = data.error ? cleanDotnetOutput(data.error) : null;
     const cleanSyntaxErr = data.syntaxError ? cleanDotnetOutput(data.syntaxError) : "";
     const cleanRuntimeErr = data.runtimeError ? cleanDotnetOutput(data.runtimeError) : "";
+    const cleanStderr = typeof data.stderr === "string" ? cleanDotnetOutput(data.stderr) : undefined;
 
     const timedOut = Boolean(data.timedOut || data.timed_out || data.timeout === true);
+    const failed = data.success === false || timedOut;
+    const mergedError = failed
+      ? mergeExecutionError(cleanErr, cleanSyntaxErr, cleanRuntimeErr, cleanStderr)
+      : cleanErr;
     const rawExit = data.exitCode ?? data.exit_code ?? data.returncode;
     const exitCode = Number.isInteger(rawExit) ? rawExit : (data.success !== false ? 0 : null);
     return {
@@ -258,10 +352,10 @@ export const executeCode = async (session, payload, options = {}) => {
       runId,
       output: cleanOutput,
       plotHtml,
-      error: cleanErr || (timedOut ? `Execution did not finish within ${Math.round(containerMs / 1000)} s` : null),
+      error: mergedError || (timedOut ? `Execution did not finish within ${Math.round(containerMs / 1000)} s` : null),
       syntaxError: cleanSyntaxErr,
       runtimeError: cleanRuntimeErr,
-      stderr: typeof data.stderr === "string" ? cleanDotnetOutput(data.stderr) : undefined,
+      stderr: cleanStderr,
       exitCode,
       timedOut,
     };

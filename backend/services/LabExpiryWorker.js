@@ -56,6 +56,18 @@ let workerIntervalHandle = null;
 export async function expireSession(session) {
   console.log(`[LabExpiryWorker] Expiring session: ${session.SessionId} for User ${session.UserId}`);
 
+  // Finalize wallet billing BEFORE changing Status to EXPIRED so remaining consumed tokens
+  // (e.g., the final 1 token when timing out) are deducted from the student's wallet.
+  let finalTokensConsumed = session.AllocatedCredits;
+  try {
+    const billingResult = await usageBillingService.finalizeSessionBilling(session.SessionId, { expiredByTimeout: true });
+    if (billingResult && typeof billingResult.totalTokensCharged === "number") {
+      finalTokensConsumed = billingResult.totalTokensCharged;
+    }
+  } catch (billErr) {
+    console.warn(`[LabExpiryWorker] Billing finalization error on expiry for ${session.SessionId}:`, billErr.message);
+  }
+
   if (session.TaskArn && isEcsEnabled()) {
     try {
       await stopEcsTask(session.TaskArn);
@@ -69,7 +81,7 @@ export async function expireSession(session) {
   await labSessionRepository.updateSession(session.SessionId, {
     Status: 'EXPIRED',
     EndedAt: endedAt,
-    FinalCreditsConsumed: session.AllocatedCredits
+    FinalCreditsConsumed: finalTokensConsumed
   });
 
   await deleteSession(session.SessionId).catch(() => {});

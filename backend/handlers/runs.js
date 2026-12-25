@@ -21,6 +21,8 @@ import { ExecuteCommand } from "../execution/ExecuteCommand.js";
 import { PYTHON_PLOT_HOOK_CODE } from "../lib/pythonPlotHook.js";
 import { isMvcSession } from "./mvc.js";
 import { isDotnetConsoleRun, shapeDotnetConsoleResult } from "../services/dotnetConsoleResult.js";
+import { isCicdYamlRun, shapeCicdRunResult } from "../services/cicdRunOutput.js";
+import { isDockerRun, shapeDockerRunResult } from "../services/dockerRunOutput.js";
 
 export const runsCreateHandler = async ({ body, auth }) => {
   const sessionId = body?.sessionId || body?.session_id;
@@ -46,17 +48,17 @@ export const runsCreateHandler = async ({ body, auth }) => {
     throw new HttpError("The lab workspace is still initializing. Run again in a moment.", 409, { code: "WORKSPACE_INITIALIZING", retryable: true });
   }
 
-  // One active run per session: a second click or a retried request never starts a duplicate.
-  const slot = claimRunSlot(sessionId);
-  let handedOff = false;
-  try {
-
   // 2. Resolve Lab Runtime
   const labType = resolveLabType({
     labId: session.labId,
     language,
     labType: body?.labType,
   });
+
+  // One active run per session: a second click or a retried request never starts a duplicate.
+  const slot = claimRunSlot(sessionId, labType);
+  let handedOff = false;
+  try {
   
   // Resolve runtime config from resolvers
   const runtimeConfig = RuntimeResolver.resolve(labType, language);
@@ -126,8 +128,9 @@ export const runsCreateHandler = async ({ body, auth }) => {
     }
   }
 
+  const isDataScience = labType === "datascience" || labType === "data-science" || session.labId === "data-science-lab";
   const isPython = language === "python" || (filePath && filePath.endsWith(".py")) || labType === "python" || (session.labId && session.labId.includes("python"));
-  if (isPython) {
+  if (isPython && !isDataScience) {
     await FileSync.syncFile(session, "/workspace/sitecustomize.py", PYTHON_PLOT_HOOK_CODE).catch((e) => {
       console.warn("[runsCreateHandler] Failed to sync sitecustomize.py:", e.message);
     });
@@ -255,6 +258,12 @@ except Exception as e:
     if (isDotnetConsoleRun(payload, labType)) {
       result = shapeDotnetConsoleResult(result, { filePath: payload.path });
     }
+    if (isCicdYamlRun(payload, labType)) {
+      result = shapeCicdRunResult(result, { filePath: payload.path, content: payload.content });
+    }
+    if (isDockerRun(payload, labType)) {
+      result = shapeDockerRunResult(result, { filePath: payload.path, content: payload.content });
+    }
     await completeRun(run.runId, result).catch((e) => console.error("[runsCreateHandler] completeRun failed:", e.message));
     LogStreamer.completeRunLogs(run.runId);
     return result;
@@ -279,7 +288,7 @@ except Exception as e:
         runId: run.runId,
         status: "RUNNING",
         pollUrl: `/api/runs/${run.runId}`,
-        timeoutMs: getRunTimeouts().backendMs,
+        timeoutMs: getRunTimeouts(labType).backendMs,
       },
     };
   }
@@ -319,9 +328,9 @@ export const runPhaseFields = (result) => ({
 // multi-process deployment needs a conditional write on the runs table instead.
 const activeRuns = new Map(); // sessionId -> { runId, startedAt }
 
-const claimRunSlot = (sessionId) => {
+const claimRunSlot = (sessionId, labType = null) => {
   const current = activeRuns.get(sessionId);
-  const staleAfterMs = getRunTimeouts().backendMs * 2;
+  const staleAfterMs = getRunTimeouts(labType).backendMs * 2;
   if (current && Date.now() - current.startedAt < staleAfterMs) {
     throw new HttpError("A run is already in progress for this lab. Wait for it to finish.", 409, {
       code: "RUN_IN_PROGRESS",

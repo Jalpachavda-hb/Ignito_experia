@@ -1,4 +1,4 @@
-import { executeCode } from "../services/ExecutionService.js";
+import { executeCode, getRunTimeouts } from "../services/ExecutionService.js";
 import { executeViaSsm, cleanDotnetOutput } from "../services/executeCommandService.js";
 import { LogStreamer } from "./LogStreamer.js";
 import { getContainerHost, isDirectContainerMode } from "../lib/labTools.js";
@@ -145,7 +145,8 @@ export class ExecuteCommand {
       const runSsm = async (reason) => {
         via = "ssm";
         console.log(`[ExecuteCommand] Using SSM for ${session.sessionId}: ${reason}`);
-        return executeViaSsm(session, finalPayload);
+        const { containerMs } = getRunTimeouts(finalPayload.labType || session?.labType);
+        return executeViaSsm(session, { ...finalPayload, timeoutMs: containerMs });
       };
 
       if (isHttpKnownUnreachable(session.sessionId)) {

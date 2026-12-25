@@ -4,7 +4,9 @@ Audience: backend, frontend and infra developers working on the lab platform.
 
 Goal: a student clicks **Start lab** and gets a working lab as fast as possible, for every lab type:
 container labs on ECS Fargate (python, java, linux, mysql, postgres, oracle, android, android-emulator, bigdata,
-datascience, dotnet, softwareengeering, testing, redhat, kali) and AWS console labs (aws-ec2, aws-s3, aws-iam).
+datascience, dotnet, softwareengeering, testing, redhat, kali, php-laravel, c, cpp, csharp, dsa, oop, react, nodejs,
+flutter, shell-scripting, matlab, probability-statistics, ai, ml, deep-learning, data-analytics, r, hadoop, spark,
+kafka, data-visualization, statistical-computing, kubernetes, terraform, jenkins, ansible, cicd, docker) and AWS console labs (aws-ec2, aws-s3, aws-iam).
 
 ---
 
@@ -227,3 +229,22 @@ that matters; compare it with the ECS timestamps from section 1 to see where tim
 | redhat | Rocky Linux 9 | none | Optional | Standalone distro |
 | kali | Kali rolling | curated tools | Optional | Restricted-egress security group; keep `KALI_EXTRA_PACKAGES` empty for speed |
 | aws-ec2/s3/iam | none (no container) | account cleanup | Account pool buffer | See section 3.5 |
+| php-laravel | base-linux | PHP 8.3, Composer, Laravel | During classes | Pre-installed Laravel + SQLite starter |
+| c, cpp | base-linux | GCC/G++, GDB, Valgrind | Yes | Lean C/C++ build & debug toolchains |
+| csharp | base-linux | .NET 8 SDK | During classes | Pre-warmed console project |
+| dsa, oop | base-java | JDK 21, GCC/G++, Python | Yes | Multi-language code execution |
+| nodejs | base-linux | Node 20 LTS, TypeScript | Yes | Fast startup |
+| react | base-linux | Node 20, Vite, React | During classes | Pre-built Vite React starter |
+| flutter | base-linux | Flutter & Dart SDK | During classes | Pre-warmed Flutter starter; 2 GB RAM |
+| shell-scripting | base-linux | Bash, Zsh, ShellCheck, Bats | Yes | Lightweight |
+| matlab | base-linux | GNU Octave, gnuplot-nox | During classes | Open-source `.m` runtime; 2 GB RAM |
+| probability-statistics | base-python | SciPy, Statsmodels, Seaborn, SymPy | During classes | Python stats stack; 2 GB RAM (also used by `statistical-computing`) |
+| ai, ml, data-analytics, data-visualization | base-python | sklearn / XGBoost / DuckDB / Plotly | During classes | Python 3.11 scientific images; `ml` uses 2 GB RAM |
+| deep-learning | base-python | CPU PyTorch + torchvision | During classes | No GPU; 1 vCPU, 4 GB RAM |
+| r | base-linux | R base + tidyverse/ggplot2 CRAN debs | During classes | `Rscript` runner |
+| hadoop | (alias: bigdata) | Hadoop 3.3.6 HDFS | During classes | Reuses `bigdata` image |
+| spark | base-java | Spark 3.5.3 + PySpark | During classes | `local[*]` mode; 1 vCPU, 2 GB RAM |
+| kafka | base-java | Kafka 3.8.1 KRaft | During classes | Broker starts in entrypoint; 1 vCPU, 2 GB RAM |
+| kubernetes, docker | base-linux | kubectl/helm/kubeconform; hadolint/skopeo/crane | Yes | Daemonless tooling (no cluster/dockerd on Fargate) |
+| terraform, ansible, cicd | base-linux | Terraform 1.9.8, Ansible, actionlint | Yes / classes | Pre-cached local providers / localhost inventory |
+| jenkins | base-java | Jenkins LTS (`127.0.0.1:8081`) | During classes | 1 vCPU, 2 GB RAM; `startPeriod` 120 s |

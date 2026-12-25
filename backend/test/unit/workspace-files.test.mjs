@@ -316,6 +316,22 @@ test("missing template object (404) means 'no starter files': 200 []", async () 
   assert.deepEqual(res.body.files, []);
 });
 
+test("data-science-lab READY workspace skips container listing/saving and works offline from port 8080", async () => {
+  resetWorld();
+  session("ds1", { labId: "data-science-lab", labType: "datascience", runtimeType: "ide", files: null });
+  container.listCalls = 0;
+  container.failSave = true;
+  const listed = await list("ds1", true);
+  assert.equal(listed.statusCode, 200);
+  assert.deepEqual(listed.body.files, []);
+  assert.equal(container.listCalls, 0);
+
+  const saved = await save("ds1", "/workspace/main.py", "import pandas as pd\nprint(1)\n");
+  assert.equal(saved.statusCode, 200);
+  assert.deepEqual(paths(await list("ds1", true)), ["/workspace/main.py"]);
+  assert.equal((await content("ds1", "/workspace/main.py")).body.content, "import pandas as pd\nprint(1)\n");
+});
+
 // =============================== READY .NET workspace keeps the real tree ===============================
 
 test(".NET READY workspace lists the container tree; S3 starters no longer replace it", async () => {

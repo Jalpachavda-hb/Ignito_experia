@@ -15,6 +15,9 @@ import { canonicalLabType } from "../lib/labTypeMapper.js";
 import { getContainerPort } from "../lib/labTools.js";
 import { getLabSecurityGroups } from "../config/labStartup.js";
 import { getCatalogInfra } from "./labCatalog.js";
+import { getRunTimeouts } from "./ExecutionService.js";
+import { getPresignedUrl } from "./containerClient.js";
+import { dotnetStarterKey, normalizeDotnetSubtype } from "./dotnetProjectSwitch.js";
 import fs from "fs";
 
 
@@ -34,11 +37,14 @@ const getEniPrivateIp = (task) => {
   return null;
 };
 
-export const getTaskPublicIp = async (taskArn) => {
-  const taskDetails = await ecsClient.send(
-    new DescribeTasksCommand({ cluster: ENV.ecsCluster, tasks: [taskArn] }),
-  );
-  const task = taskDetails.tasks?.[0];
+export const getTaskPublicIp = async (taskArn, preloadedTask = null) => {
+  let task = preloadedTask;
+  if (!task) {
+    const taskDetails = await ecsClient.send(
+      new DescribeTasksCommand({ cluster: ENV.ecsCluster, tasks: [taskArn] }),
+    );
+    task = taskDetails.tasks?.[0];
+  }
   if (!task) return null;
 
   const eniId = task.attachments
@@ -153,8 +159,8 @@ export const computeStartStage = (task, hasHealthCheck) => {
   return "PROVISIONING";
 };
 
-export const resolveTaskNetworking = async (taskArn, labId) => {
-  const task = await describeTask(taskArn);
+export const resolveTaskNetworking = async (taskArn, labId, preloadedTask = null) => {
+  const task = preloadedTask || (await describeTask(taskArn));
 
   if (!task) {
     return { status: "starting", stage: "QUEUED" };
@@ -176,7 +182,7 @@ export const resolveTaskNetworking = async (taskArn, labId) => {
 
   const taskPrivateIp = getEniPrivateIp(task);
   const isPrivateMode = ENV.containerHostMode === "private";
-  const publicIp = isPrivateMode ? null : await getTaskPublicIp(taskArn);
+  const publicIp = isPrivateMode ? null : await getTaskPublicIp(taskArn, task);
   const port = await getContainerPort(labId);
 
   if (isPrivateMode) {
@@ -231,14 +237,15 @@ export const startEcsTask = async ({ labId, sessionId, sessionToken, jupyterToke
   }
 
   const port = await getContainerPort(labId);
+  const { containerMs } = getRunTimeouts(labType);
   const environment = [
     { name: "SESSION_ID", value: sessionId },
     { name: "SESSION_TOKEN", value: sessionToken },
     { name: "LAB_TYPE", value: labType },
     { name: "LAB_SERVER_PORT", value: String(port) },
     { name: "LAB_WORKSPACE", value: "/tmp/workspace" },
-    { name: "EXECUTE_TIMEOUT_MS", value: "360000" },
-    { name: "EXECUTION_TIMEOUT_MS", value: "360000" },
+    { name: "EXECUTE_TIMEOUT_MS", value: String(containerMs) },
+    { name: "EXECUTION_TIMEOUT_MS", value: String(containerMs) },
     { name: "TIMEOUT", value: "3600" },
   ];
 
@@ -268,6 +275,25 @@ export const startEcsTask = async ({ labId, sessionId, sessionToken, jupyterToke
 
   if (labId === 'dotnet-lab' || labType === 'dotnet') {
     environment.push({ name: "DOTNET_SNIPPET_DIR", value: "/opt/dotnet-snippet" });
+    const bucket = ENV.testCasesBucket || "vlab-dev-lab-files-0kdrg0q8";
+    const ttl = ENV.labBootstrapPresignTtlSeconds || 3600;
+    const normalizedSubtype = normalizeDotnetSubtype(dotnetSubtype) || "console";
+    const [bootstrapUrl, consoleUrl] = await Promise.all([
+      getPresignedUrl(bucket, dotnetStarterKey(normalizedSubtype), ttl),
+      getPresignedUrl(bucket, dotnetStarterKey("console"), ttl),
+    ]);
+    environment.push(
+      { name: "LAB_BOOTSTRAP_URL", value: bootstrapUrl },
+      { name: "LAB_BOOTSTRAP_CONSOLE_URL", value: consoleUrl },
+      { name: "LAB_BOOTSTRAP_PRESET", value: normalizedSubtype === "mvc" ? "dotnet-mvc" : "dotnet-console" }
+    );
+  }
+
+  if (labId === "mobile-app-lab" || labId === "android-emulator-lab" || labType === "android" || labType === "android-emulator") {
+    const bucket = ENV.testCasesBucket || "vlab-dev-lab-files-0kdrg0q8";
+    const ttl = ENV.labBootstrapPresignTtlSeconds || 3600;
+    const bootstrapUrl = await getPresignedUrl(bucket, "lab-assets/android/starter/latest.tar.gz", ttl);
+    environment.push({ name: "LAB_BOOTSTRAP_URL", value: bootstrapUrl });
   }
 
   const rt = (lab.runtime?.type || lab.RuntimeType || lab.runtimeType || "ide").toLowerCase();
@@ -381,8 +407,8 @@ export const startWarmPoolTask = async ({ labId, claimSecret }) => {
               { name: "LAB_TYPE", value: labType },
               { name: "LAB_SERVER_PORT", value: String(port) },
               { name: "LAB_WORKSPACE", value: "/tmp/workspace" },
-              { name: "EXECUTE_TIMEOUT_MS", value: "360000" },
-              { name: "EXECUTION_TIMEOUT_MS", value: "360000" },
+              { name: "EXECUTE_TIMEOUT_MS", value: String(getRunTimeouts(labType).containerMs) },
+              { name: "EXECUTION_TIMEOUT_MS", value: String(getRunTimeouts(labType).containerMs) },
               { name: "TIMEOUT", value: "3600" },
               { name: "WARM_POOL_CLAIM_SECRET", value: claimSecret },
               // Same boot-time settings the cold path passes for these lab types.

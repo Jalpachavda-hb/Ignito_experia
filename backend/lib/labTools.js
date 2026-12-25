@@ -3,6 +3,7 @@ import { ENV } from "../config/env.js";
 import { signJupyterEmbedToken } from "./jwt.js";
 import { getContainerHost, isDirectContainerMode, isLocalMode, isAwsInstance } from "./ipManager.js";
 import { canonicalLabType } from "./labTypeMapper.js";
+import { getCatalogEntry } from "../services/labCatalog.js";
 
 export const LAB_DESKTOP_PORT = 6080;
 
@@ -16,14 +17,18 @@ const joinUrl = (base, path = "/") => {
 
 export const getLabRuntime = async (labId) => {
   const lab = await getLabById(labId);
-  if (!lab) return { type: "ide", port: 8080, path: "/" };
+  const catalogUi = getCatalogEntry(lab?.id || labId)?.ui || null;
+  if (!lab && !catalogUi) return { type: "ide", port: 8080, path: "/" };
+  const type = (catalogUi?.type || lab?.runtime?.type || lab?.RuntimeType || lab?.runtimeType || "ide").toLowerCase();
+  const port = catalogUi?.port ?? lab?.runtime?.port ?? lab?.RuntimePort ?? lab?.runtimePort ?? 8080;
+  const path = catalogUi?.path || lab?.runtime?.path || lab?.RuntimePath || lab?.runtimePath || "/";
   return {
-    type: (lab.runtime?.type || lab.RuntimeType || lab.runtimeType || "ide").toLowerCase(),
-    port: lab.runtime?.port || lab.RuntimePort || lab.runtimePort || 8080,
-    path: lab.runtime?.path || lab.RuntimePath || lab.runtimePath || "/",
+    type,
+    port,
+    path,
     containerApi: {
-      enabled: lab.runtime?.containerApi?.enabled || lab.ContainerApiEnabled || lab.containerApiEnabled || false,
-      port: lab.runtime?.containerApi?.port || lab.ContainerApiPort || lab.containerApiPort || 8080,
+      enabled: type === "jupyter" ? false : Boolean(catalogUi?.type ? true : (lab?.runtime?.containerApi?.enabled || lab?.ContainerApiEnabled || lab?.containerApiEnabled)),
+      port: catalogUi?.port ?? (lab?.runtime?.containerApi?.port || lab?.ContainerApiPort || lab?.containerApiPort || 8080),
     }
   };
 };
@@ -43,7 +48,7 @@ export const getSessionApiBaseUrl = async (session) => {
 
   const runtime = await getLabRuntime(session.labId);
 
-  const isIdeRuntime = ["ide", "custom ide"].includes(runtime.type);
+  const isIdeRuntime = ["ide", "custom ide", "web"].includes(runtime.type);
   if (runtime.containerApi?.enabled === false && !isIdeRuntime) {
     return null;
   }
@@ -119,9 +124,9 @@ export const buildSessionTools = async (session) => {
       apiBaseUrl,
     },
     ide: {
-      enabled: runtime.type === "ide",
+      enabled: runtime.type === "ide" || runtime.type === "web",
       port: LAB_PORTS.WEB_LAB,
-      url: runtime.type === "ide" ? mainUrl : null,
+      url: runtime.type === "ide" || runtime.type === "web" ? mainUrl : null,
     },
     jupyter: {
       enabled: runtime.type === "jupyter",

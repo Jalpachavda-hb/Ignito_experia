@@ -3,7 +3,7 @@ import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
-import { PlayCircle, BarChart, FileText, MonitorPlay, CheckCircle2, AlertCircle, ArrowRight, GraduationCap, Sparkles, Zap, BookOpen, Coins } from 'lucide-react';
+import { PlayCircle, BarChart, FileText, MonitorPlay, CheckCircle2, AlertCircle, ArrowRight, GraduationCap, Sparkles, Zap, BookOpen, Coins, Gift } from 'lucide-react';
 import { Lab } from '../types';
 import { LabCatalogRibbon, LabLevelBadge } from './lab-catalog-badges';
 
@@ -41,8 +41,9 @@ const getTheme = (idOrName: string) => {
 export function LabCard({ lab, viewMode = 'grid', onStart, onResume, onStop, onDetails, onPurchase, activeSession, elapsedTime, isStarting, isStopping, userCredits }: LabCardProps) {
   const labId = lab.id || lab.labId || lab.LabId || lab.labCode || lab.LabCode || lab._id || '';
   const hasActiveSession = !!activeSession;
-  const isRunning = activeSession?.status === 'running';
-  const isSessionStarting = activeSession?.status === 'starting';
+  const activeRawStatus = String(activeSession?.status || activeSession?.Status || '').toLowerCase();
+  const isRunning = activeRawStatus === 'running' || activeRawStatus === 'expiring_soon';
+  const isSessionStarting = activeRawStatus === 'starting';
   // Map 'active' or default state so it doesn't display 'Active' or 'Available' badge on idle cards
   const rawStatus = String(lab.status || '').trim().toLowerCase();
   const displayStatus = (rawStatus === 'active' || rawStatus === 'available' || rawStatus === 'not started') ? '' : (lab.status || '');
@@ -68,6 +69,9 @@ export function LabCard({ lab, viewMode = 'grid', onStart, onResume, onStop, onD
         ? Number(lab.availableTokens)
         : 0));
   const hasTokens = displayTokens > 0;
+  // FREE lab (Owner setting, from the backend): no tokens, no purchase, Start Lab directly.
+  const isFree = Boolean(lab.isFree);
+  const canStart = isFree || hasTokens;
 
   // List View Layout
   if (viewMode === 'list') {
@@ -129,7 +133,12 @@ export function LabCard({ lab, viewMode = 'grid', onStart, onResume, onStop, onD
                     {accessLabel}
                   </Badge>
                 )}
-                {hasTokens ? (
+                {isFree ? (
+                  <Badge variant="outline" className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-500 text-white border-emerald-600 dark:bg-emerald-600">
+                    <Gift className="w-2.5 h-2.5 mr-1" />
+                    FREE ACCESS • No Tokens Required
+                  </Badge>
+                ) : hasTokens ? (
                   <Badge variant="outline" className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300">
                     <Zap className="w-2.5 h-2.5 mr-1 text-emerald-600 fill-emerald-500" />
                     {displayTokens} Tokens • {displayTokens} Mins Runtime
@@ -193,7 +202,7 @@ export function LabCard({ lab, viewMode = 'grid', onStart, onResume, onStop, onD
               </>
             ) : labStatus === 'Completed' ? (
               <Button onClick={() => onDetails?.(lab.id)} variant="outline" className="w-full border-slate-300">View History</Button>
-            ) : !hasTokens ? (
+            ) : !canStart ? (
               <Button
                 onClick={() => (onPurchase ? onPurchase(lab.id) : onStart?.(lab.id))}
                 variant="outline"
@@ -275,10 +284,15 @@ export function LabCard({ lab, viewMode = 'grid', onStart, onResume, onStop, onD
                 <div className={`w-1.5 h-1.5 rounded-full ${theme.bg} shrink-0`}></div>
                 <span className="truncate">{labStatus}</span>
               </div>
+            ) : isFree ? (
+              <div className="bg-emerald-500 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full shadow-xs border border-emerald-600 flex items-center gap-1 text-[10px] font-extrabold tracking-wider text-white truncate">
+                <Gift className="w-3 h-3 shrink-0" />
+                <span className="truncate">FREE</span>
+              </div>
             ) : hasTokens ? (
               <div className="bg-emerald-500/15 backdrop-blur-sm px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full shadow-xs border border-emerald-500/30 flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 truncate">
                 <Zap className="w-3 h-3 text-emerald-600 dark:text-emerald-400 fill-emerald-500 shrink-0" />
-                <span className="truncate">{displayTokens} Tokens</span>
+                <span className="truncate">{`${displayTokens} Tokens`}</span>
               </div>
             ) : (
               <div className="bg-amber-500/15 backdrop-blur-sm px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full shadow-xs border border-amber-500/30 flex items-center gap-1 text-[10px] font-bold text-amber-700 dark:text-amber-300 truncate">
@@ -334,7 +348,19 @@ export function LabCard({ lab, viewMode = 'grid', onStart, onResume, onStop, onD
           <div className="mb-2" />
         )}
 
-        {!isRunning && hasTokens && (
+        {!isRunning && isFree && (
+          <div className="mt-auto mb-3 flex flex-wrap items-center justify-between gap-1.5 text-xs py-2 px-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/60">
+            <span className="font-bold text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5 text-[11px] sm:text-xs">
+              <Gift className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>Free Access</span>
+            </span>
+            <span className="text-[10px] sm:text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+              No Tokens Required
+            </span>
+          </div>
+        )}
+
+        {!isRunning && !isFree && hasTokens && (
           <div className="mt-auto mb-3 flex flex-wrap items-center justify-between gap-1.5 text-xs py-2 px-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/60">
             <span className="font-bold text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5 text-[11px] sm:text-xs">
               <Zap className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 fill-emerald-500 shrink-0" />
@@ -346,7 +372,7 @@ export function LabCard({ lab, viewMode = 'grid', onStart, onResume, onStop, onD
           </div>
         )}
 
-        {!isRunning && !hasTokens && (
+        {!isRunning && !isFree && !hasTokens && (
           <div className="mt-auto mb-3 flex flex-wrap items-center justify-between gap-1.5 text-xs py-2 px-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60">
             <span className="font-bold text-amber-800 dark:text-amber-200 flex items-center gap-1.5 text-[11px] sm:text-xs">
               <Coins className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
@@ -394,7 +420,7 @@ export function LabCard({ lab, viewMode = 'grid', onStart, onResume, onStop, onD
             <Button onClick={() => onStart?.(labId)} variant="outline" className="flex-1 h-11 rounded-[10px] bg-transparent border-slate-200 dark:border-slate-700" disabled={isStarting}>Restart</Button>
             <Button onClick={() => onDetails?.(labId)} className="flex-1 h-11 rounded-[10px] bg-slate-900 dark:bg-white dark:text-slate-900 hover:bg-slate-800">History</Button>
           </div>
-        ) : !hasTokens ? (
+        ) : !canStart ? (
           <Button
             onClick={() => (onPurchase ? onPurchase(labId) : onStart?.(labId))}
             variant="outline"

@@ -64,7 +64,9 @@ export function LabDetailsDrawer({ lab, open, onOpenChange, onEdit, onDelete }: 
 
           <div className="grid grid-cols-2 gap-3">
             {[
-              { icon: Coins, label: 'Price (60T)', value: `₹${lab.baseTokenPrice ?? 100}` },
+              lab.accessType === 'FREE'
+                ? { icon: Coins, label: 'Access', value: 'FREE' }
+                : { icon: Coins, label: 'Price (60T) · Paid', value: `₹${lab.baseTokenPrice ?? 100}` },
               { icon: Cpu, label: 'Runtime', value: lab.runtimeType?.toUpperCase() || 'IDE' },
             ].map(({ icon: Icon, label, value }) => (
               <div key={label} className="glass rounded-xl p-3 text-center border border-border">

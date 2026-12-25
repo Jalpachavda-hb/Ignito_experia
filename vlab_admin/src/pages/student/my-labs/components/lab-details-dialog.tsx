@@ -52,13 +52,21 @@ export function LabDetailsDialog({ lab, allLabs, completedLabIds, open, onOpenCh
   const duration = lab.durationMinutes ?? lab.duration
   const tokens = tokensOf(lab)
   const isAwsConsole = lab.kind === 'aws-console'
+  // Runs in the browser: free, and its description comes with the lab record.
+  const isChemistry = lab.kind === 'chemistry-virtual'
+  // FREE lab (Owner setting): no tokens, Start Lab directly.
+  const isFree = Boolean(lab.isFree)
 
   const headerExtra = (
     <div className='flex flex-wrap items-center gap-2 pt-2'>
       <LabLevelBadge lab={lab} />
       <LabCatalogRibbon lab={lab} />
       {lab.category && <span className='text-xs font-semibold text-muted-foreground'>{lab.category}</span>}
-      {tokens > 0 ? (
+      {isFree ? (
+        <span className='rounded-full border border-emerald-600 bg-emerald-500 px-2 py-0.5 text-[11px] font-bold text-white'>FREE ACCESS • No Tokens Required</span>
+      ) : isChemistry ? (
+        <span className='rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-700'>No tokens needed</span>
+      ) : tokens > 0 ? (
         <span className='inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'>
           <Zap className='h-3 w-3 fill-emerald-500 text-emerald-600' /> {tokens} Tokens • {tokens} Mins Runtime
         </span>
@@ -77,13 +85,13 @@ export function LabDetailsDialog({ lab, allLabs, completedLabIds, open, onOpenCh
 
   // Start Lab inside the modal uses exactly the card's handlers; nothing new is launched here.
   let actions = null
-  if (!hasActiveSession && onStart && tokens > 0) {
+  if (!hasActiveSession && onStart && (tokens > 0 || isChemistry || isFree)) {
     actions = (
       <Button type='button' disabled={isStarting} onClick={() => { onOpenChange(false); onStart(labId) }}>
         {isStarting ? 'Starting...' : 'Start Lab'} <ArrowRight className='ml-1 h-4 w-4' />
       </Button>
     )
-  } else if (!hasActiveSession && tokens === 0 && onPurchase && !isAwsConsole) {
+  } else if (!hasActiveSession && tokens === 0 && onPurchase && !isAwsConsole && !isChemistry && !isFree) {
     actions = (
       <Button type='button' variant='outline' onClick={() => { onOpenChange(false); onPurchase(labId) }}>
         <Coins className='mr-1 h-4 w-4' /> Purchase Tokens
@@ -95,7 +103,7 @@ export function LabDetailsDialog({ lab, allLabs, completedLabIds, open, onOpenCh
 
   return (
     <LabDetailsModal
-      labId={isAwsConsole ? null : labId}
+      labId={isAwsConsole || isChemistry ? null : labId}
       title={lab.title || lab.name || 'Lab'}
       subtitle={lab.subtitle || undefined}
       open={open}
@@ -103,7 +111,7 @@ export function LabDetailsDialog({ lab, allLabs, completedLabIds, open, onOpenCh
       headerExtra={headerExtra}
       actions={actions}
     >
-      {isAwsConsole && lab.description && <p className='text-sm text-muted-foreground'>{lab.description}</p>}
+      {(isAwsConsole || isChemistry) && lab.description && <p className='text-sm text-muted-foreground'>{lab.description}</p>}
       {hasCatalogInfo && (
         <div className='space-y-5 text-sm'>
           {lab.levelNote && <p className='text-muted-foreground'>{lab.levelNote}</p>}
