@@ -19,9 +19,12 @@ export const mathematicsCatalogLabs = () => [
   },
 ];
 
-/** True when the database already has a browser-based mathematics lab row (then the built-in card is not added). */
+/** True when the database already has a mathematics simulation lab row (then the built-in card is not added). Same rule as getVirtualLabRoute in vlab_admin/src/lib/virtual-labs.ts: a maths lab without a container. */
 export const isMathematicsVirtualRow = (l) => {
   const id = String(l.labCode || l.id || "").toLowerCase();
   const title = String(l.title || "").toLowerCase();
-  return id === MATHEMATICS_LAB_ID || String(l.kind || "").toLowerCase() === "mathematics-virtual" || (String(l.runtimeType || "").toLowerCase() === "browser" && /\bmath(ematics)?\b/.test(title));
+  const runtime = String(l.runtimeType || "").toLowerCase();
+  const name = `${id} ${title}`;
+  const hasTaskDef = Boolean(String(l.taskDefinition || "").trim());
+  return id === MATHEMATICS_LAB_ID || String(l.kind || "").toLowerCase() === "mathematics-virtual" || (["", "ide", "browser"].includes(runtime) && !hasTaskDef && !/physic|chem/.test(name) && /\bmath(s|ematics?|ematical|ematica)?\b/.test(name));
 };

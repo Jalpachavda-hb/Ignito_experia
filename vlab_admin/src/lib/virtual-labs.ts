@@ -8,11 +8,13 @@ export function getVirtualLabRoute(lab: any): string | null {
   const hasTaskDef = Boolean(String(lab.taskDefinition || lab.TaskDefinition || '').trim())
   const normalized = `${id} ${title}`
 
-  // Mathematics first: only the browser lab (container labs such as MATLAB or Probability & Statistics IDEs keep their sessions)
+  // Mathematics first. Labs created in the Owner panel default to runtime "ide", so a maths lab without a
+  // task definition is the simulation lab: it has no container to open. Maths labs with a container keep it.
+  const isScience = /physic|chem/.test(normalized)
   if (
     kind === 'mathematics-virtual' ||
     id === 'mathematics-virtual-lab' ||
-    (runtime === 'browser' && !hasTaskDef && /\bmath(ematics)?\b/.test(normalized))
+    (['', 'ide', 'browser'].includes(runtime) && !hasTaskDef && !isScience && /\bmath(s|ematics?|ematical|ematica)?\b/.test(normalized))
   ) {
     return '/student/math-lab'
   }

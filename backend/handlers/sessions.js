@@ -405,7 +405,7 @@ export const sessionsStartHandler = async ({ body, auth }) => {
   const isBrowserSimulationLab =
     labRuntimeType === "browser" ||
     Boolean(lab.noTaskDefinition) ||
-    (!hasTaskDef && !hasCatalogTaskDef && /physics|physical|chemistry|chem|biology|science|virtual|simulat/i.test(labDescriptor));
+    (!hasTaskDef && !hasCatalogTaskDef && /physics|physical|chemistry|chem|biology|science|math|virtual|simulat/i.test(labDescriptor));
 
   if (!isEcsEnabled() || isBrowserSimulationLab) {
     // No Docker / ECS container needed -> Mark RUNNING immediately and initialize real-time minute/token billing

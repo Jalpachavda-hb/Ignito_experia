@@ -1129,6 +1129,13 @@ export default function MyLabs() {
       return;
     }
 
+    // Free maths lab: the simulations run in the browser, so open the list directly. No session is
+    // created, so there is no loading screen, timer or block on starting another lab.
+    if (isFreeLab && virtualRoute === '/student/math-lab') {
+      navigate({ to: virtualRoute });
+      return;
+    }
+
     // AWS console labs (kind "aws-console") run in a leased AWS account, not a container:
     // they have their own lab page (start, console link, tasks, timer).
     if ((lab as any)?.kind === 'aws-console') {

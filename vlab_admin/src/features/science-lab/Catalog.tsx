@@ -84,6 +84,12 @@ export default function ScienceCatalog({ subject, onOpen, onSubject, onBack, cat
                       </div>
                       <h2 className='text-sm font-semibold text-slate-900'>{d.title}</h2>
                       <p className='line-clamp-3 text-xs text-slate-600'>{settings?.[d.id]?.description || d.summary}</p>
+                      {subject === 'mathematics' && d.instructions.length > 0 && (
+                        <div className='rounded-lg bg-slate-50 p-2.5 text-xs text-slate-600'>
+                          <p className='mb-1 font-semibold text-slate-800'>Tasks ({d.instructions.length})</p>
+                          <ol className='list-decimal space-y-0.5 pl-4'>{d.instructions.map((task) => <li key={task}>{task}</li>)}</ol>
+                        </div>
+                      )}
                       <ul className='mt-auto flex flex-wrap gap-1'>{d.covers.slice(0, 5).map((c) => <li key={c} className='rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600'>{c}</li>)}{d.covers.length > 5 && <li className='text-[10px] text-slate-400'>+{d.covers.length - 5} more</li>}</ul>
                     </button>
                   </li>
