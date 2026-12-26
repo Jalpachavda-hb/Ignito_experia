@@ -132,6 +132,36 @@ class LabSessionRepository {
     }
   }
 
+  /**
+   * Record the lab access type (FREE / PAID) the session was started with. Best effort, like
+   * setEndReason: a database without the AccessType column yet must never break a start.
+   */
+  async setAccessType(sessionId, accessType, db = pool) {
+    if (!sessionId) return false;
+    try {
+      const [res] = await db.query(
+        `UPDATE lab_sessions SET AccessType = ? WHERE SessionId = ?`,
+        [accessType === "FREE" ? "FREE" : "PAID", sessionId]
+      );
+      return Boolean(res?.affectedRows);
+    } catch (err) {
+      console.warn(`[LabSessionRepository] Could not record access type for ${sessionId}: ${err.message}`);
+      return false;
+    }
+  }
+
+  /** "FREE" | "PAID" as stored for the session, or null (not recorded / column missing). */
+  async getAccessType(sessionId, db = pool) {
+    if (!sessionId) return null;
+    try {
+      const [rows] = await db.query(`SELECT AccessType FROM lab_sessions WHERE SessionId = ?`, [sessionId]);
+      const value = String(rows?.[0]?.AccessType || "").toUpperCase();
+      return value === "FREE" || value === "PAID" ? value : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   async extendSession({ sessionId, additionalCredits, additionalMinutes, newExpiresAt }, db = pool) {
     await db.query(
       `UPDATE lab_sessions

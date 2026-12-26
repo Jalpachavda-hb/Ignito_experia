@@ -12,6 +12,7 @@ import {
   FileText,
   ScrollText,
   Settings,
+  Beaker,
 } from 'lucide-react'
 import { type SidebarData } from '../types'
 
@@ -41,6 +42,12 @@ export const sidebarData: SidebarData = {
           title: 'Lab Management',
           url: '/labs',
           icon: FlaskConical,
+          moduleCode: 'LAB_MANAGEMENT',
+        },
+        {
+          title: 'Chemistry Lab Review',
+          url: '/chemistry-review',
+          icon: Beaker,
           moduleCode: 'LAB_MANAGEMENT',
         },
       ],

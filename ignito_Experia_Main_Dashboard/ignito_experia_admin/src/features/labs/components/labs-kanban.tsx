@@ -4,6 +4,7 @@ import { FlaskConical, Cpu, Pencil, Trash2, MoreHorizontal, Eye } from 'lucide-r
 import { type Lab } from '../data/schema'
 import { useLabs } from '../context/labs-context'
 import { useUpdateLabStatusMutation } from '../data/api'
+import { LabAccessBadge } from './lab-access-badge'
 
 interface LabsKanbanProps {
   data: Lab[]
@@ -119,9 +120,12 @@ function LabCard({ lab, index }: { lab: Lab; index: number }) {
             <Cpu className="h-3.5 w-3.5 text-primary" />
             {lab.runtimeType?.toUpperCase() || 'IDE'}
           </span>
-          <span className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/60 text-xs font-bold" title="Price for 60 tokens">
-            ₹{lab.baseTokenPrice ?? 100} / 60T
-          </span>
+          <LabAccessBadge accessType={lab.accessType} className="rounded-lg px-2.5 py-1 text-xs" />
+          {lab.accessType !== 'FREE' && (
+            <span className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/60 text-xs font-bold" title="Price for 60 tokens">
+              ₹{lab.baseTokenPrice ?? 100} / 60T
+            </span>
+          )}
         </div>
       </div>
 

@@ -8,6 +8,10 @@ export const labStatusSchema = z.union([
 ])
 export type LabStatus = z.infer<typeof labStatusSchema>
 
+// PAID: students need tokens (existing behaviour). FREE: students start the lab without tokens.
+export const labAccessTypeSchema = z.union([z.literal('PAID'), z.literal('FREE')])
+export type LabAccessType = z.infer<typeof labAccessTypeSchema>
+
 export const labSchema = z.object({
   id: z.string().min(1, 'Lab Code is required.'),
   title: z.string().min(1, 'Title is required.'),
@@ -17,8 +21,9 @@ export const labSchema = z.object({
   categoryId: z.number().nullable().optional().default(null),
   categoryName: z.string().nullable().optional().default(null),
   baseTokenPrice: z.number().min(0).default(100),
+  accessType: labAccessTypeSchema.default('PAID'),
   complexity: z.string().optional().default(''),
-  runtimeType: z.string().min(1, 'Runtime Type is required.'),
+  runtimeType: z.string().optional().default('browser'),
   runtimePort: z.number().nullable().optional(),
   runtimePath: z.string().optional().default(''),
   containerApiEnabled: z.boolean().optional().default(false),

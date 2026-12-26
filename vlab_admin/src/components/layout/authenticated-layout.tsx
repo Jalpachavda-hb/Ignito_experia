@@ -17,7 +17,12 @@ type AuthenticatedLayoutProps = {
 export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
   const defaultOpen = getCookie('sidebar_state') !== 'false'
   const location = useLocation()
-  const isComputeRoute = location.pathname.startsWith('/admin/compute')
+  const isComputeRoute =
+    location.pathname.startsWith('/admin/compute') ||
+    location.pathname.startsWith('/student/chemistry') ||
+    location.pathname.startsWith('/student/physics-lab') ||
+    location.pathname.startsWith('/student/science-lab') ||
+    location.pathname.startsWith('/student/math-lab')
   const { auth } = useAuthStore()
 
   // Bootstrap: if token exists but user is null (page refresh), restore from /auth/me

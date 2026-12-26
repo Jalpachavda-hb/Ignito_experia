@@ -193,7 +193,8 @@ const realAccess = await import("../../services/StudentLabAccessService.js");
 mock.module("../../services/StudentLabAccessService.js", {
   defaultExport: realAccess.default,
   namedExports: {
-    ...realAccess,
+    // "default" must not be a named export (the mock module would not parse).
+    ...Object.fromEntries(Object.entries(realAccess).filter(([name]) => name !== "default")),
     invalidateStudentLabAccess: async (uid) => {
       invalidatedAccess.push(uid);
     },
