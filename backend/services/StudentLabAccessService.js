@@ -25,6 +25,7 @@ import { collectSemesterNumbers } from "./lms/programmeNormalize.js";
 import { lmsResponseCache } from "./lms/LmsResponseCache.js";
 import { resolveLabAlias } from "../lib/labAliases.js";
 import { LAB_ACCESS_TYPES, isFreeAccessType } from "../lib/labAccessType.js";
+import { canonicalLabKey as familyLabKey } from "../lib/labIdentity.js";
 
 const ACCESS_TTL_SECONDS = Number(process.env.LAB_ACCESS_CACHE_TTL_SECONDS || 60);
 const CATALOG_TTL_MS = Number(process.env.LAB_CATALOG_CACHE_TTL_MS || 30000);
@@ -128,6 +129,12 @@ function indexCatalog(rows) {
     for (const key of [...labKeys(lab.LabCode), String(lab.LabId)]) {
       if (!byKey.has(key)) byKey.set(key, lab);
     }
+  }
+  // Wallets and purchases are stored under the lab family key (lib/labIdentity.js, e.g. "dotnet",
+  // "dbms"). Index those too, after the exact codes so an exact code always wins.
+  for (const lab of rows) {
+    const familyKey = familyLabKey(lab.LabCode, lab.Title);
+    if (familyKey && !byKey.has(familyKey)) byKey.set(familyKey, lab);
   }
   return byKey;
 }

@@ -142,6 +142,34 @@ const ACCESS_LABELS: Record<string, string> = {
   free: '',
 };
 
+/** Same lab identity the server uses, so a .NET purchase lands on the Programming with C card. */
+function labFamily(...parts: Array<string | number | null | undefined>) {
+  const blob = parts.filter((part) => part != null && String(part).trim() !== '').join(' ').toLowerCase();
+  if (
+    blob.includes('4011') ||
+    blob.includes('dotnet') ||
+    blob.includes('.net') ||
+    blob.includes('c#') ||
+    blob.includes('programming with c') ||
+    blob.includes('web technology')
+  ) return 'dotnet';
+  if (
+    blob.includes('4031') ||
+    blob.includes('dbms') ||
+    blob.includes('sql') ||
+    blob.includes('relational database') ||
+    blob.includes('database management')
+  ) return 'dbms';
+  if (blob.includes('python')) return 'python';
+  if (blob.includes('java') && !blob.includes('javascript')) return 'java';
+  if (blob.includes('linux')) return 'linux';
+  if (blob.includes('android') || blob.includes('mobile')) return 'android';
+  if (blob.includes('data science') || blob.includes('data-science')) return 'data-science';
+  if (blob.includes('big data') || blob.includes('big-data')) return 'big-data';
+  const id = String(parts[0] || '').toLowerCase().trim().replace(/^lab-/, '').replace(/-lab$/, '');
+  return id;
+}
+
 export default function MyLabs() {
   const { labs, categories, levels, isLoading, error, loadLabs, loadCategories } = useLabStore();
   const [catalogFilters, setCatalogFilters] = useState<LabCatalogFilterState>(EMPTY_CATALOG_FILTERS);
@@ -362,10 +390,7 @@ export default function MyLabs() {
                     const wId = String(w.labId || '').toLowerCase().replace(/^lab-/, '').replace(/-lab$/, '');
                     return wId === cleanMId || wId === mId.toLowerCase();
                   });
-                  const usedTokens = Number(matchedW?.usedTokens || 0);
-                  const purchasedTokens = Number(matchedW?.purchasedTokens || 0);
-                  const totalQuota = Math.max(practicalCredit, purchasedTokens);
-                  const finalTokens = Math.max(0, totalQuota - usedTokens);
+                  const finalTokens = matchedW ? Math.max(0, Number(matchedW.remainingTokens || 0)) : practicalCredit;
 
                   if (labMatch) {
                     allMapped.push({
@@ -421,10 +446,7 @@ export default function MyLabs() {
                         const wId = String(w.labId || '').toLowerCase().replace(/^lab-/, '').replace(/-lab$/, '');
                         return wId === cleanAId;
                       });
-                      const usedTokens = Number(matchedW?.usedTokens || 0);
-                      const purchasedTokens = Number(matchedW?.purchasedTokens || 0);
-                      const totalQuota = Math.max(practicalCredit, purchasedTokens);
-                      const finalTokens = Math.max(0, totalQuota - usedTokens);
+                      const finalTokens = matchedW ? Math.max(0, Number(matchedW.remainingTokens || 0)) : practicalCredit;
                       allMapped.push({
                         ...autoMatch,
                         title: cName,
@@ -459,14 +481,7 @@ export default function MyLabs() {
     loadEnrolledLabs();
   }, [user?.userId, labs.length, isDirectUser]);
 
-  // 1. Check Active Session on mount
-  useEffect(() => {
-    if (!user?.userId && !user?.email) return;
-    const userId = String(user.userId ?? user.email);
-    loadActiveSession(userId);
-  }, [user, loadActiveSession]);
-
-  // 3. Live Token Wallet & Session Dynamic Sync (1 token per 1 minute runtime)
+  // Live Token Wallet & Session Dynamic Sync (1 token per 1 minute runtime)
   useEffect(() => {
     if (!user) return;
     const activeStatus = String(activeSession?.status || (activeSession as any)?.Status || '').toLowerCase();
@@ -797,20 +812,8 @@ export default function MyLabs() {
       const lTitle = String(labItem.title || labItem.name || '').toLowerCase().trim();
       const cCode = String(labItem.courseCode || '').toUpperCase();
 
-      // Find token info in labWallets
-      const walletMatch = (labWallets || []).find((w) => {
-        const wId = String(w.labId || '').toLowerCase().trim();
-        const cleanWId = wId.replace(/^lab-/, '').replace(/-lab$/, '');
-
-        return (
-          wId === lId ||
-          cleanWId === cleanLId ||
-          (
-            lTitle &&
-            (lTitle.includes(cleanWId) || cleanWId.includes(lTitle))
-          )
-        );
-      });
+      const family = labFamily(lId, lTitle, labItem.courseName, labItem.mappedLabTitle, cCode);
+      const walletMatch = (labWallets || []).find((w) => labFamily(w.labId, w.labTitle) === family);
 
       const fallbackCred = (cleanLId.includes('dbms') || cCode.includes('4031')) ? 90 : ((cleanLId.includes('dotnet') || cCode.includes('4011')) ? 80 : 60);
 
@@ -839,22 +842,18 @@ export default function MyLabs() {
           )
         : 0;
 
-      // Specific credits purchased for this lab from transactions
+      // Completed Razorpay purchases for this lab. University allocations are not purchases.
       const txCredits = (transactions || []).reduce((sum, tx) => {
         const isSuccess = tx.status === 'Completed' || (!tx.status && tx.status !== 'Failed');
         if (!isSuccess || tx.type !== 'Credit') return sum;
+        const method = String(tx.paymentMethod || '').toLowerCase();
+        const description = String(tx.description || '').toLowerCase();
+        if (method === 'university allocation' || description.includes('university course allocation')) return sum;
         const isOwner = !currentStudentEmail || !tx.studentEmail || tx.studentEmail.toLowerCase() === currentStudentEmail;
         if (!isOwner) return sum;
 
-        const tLabIds = String(tx.labId || '').toLowerCase().split(',').map(s => s.trim());
-        const tLabName = String(tx.labName || tx.description || '').toLowerCase();
-
-        const isMatch = (
-          tLabIds.some(id => id === cleanLId || id === lId || id.replace(/^lab-/, '').replace(/-lab$/, '') === cleanLId) ||
-          (tLabName && lTitle && (tLabName.includes(lTitle) || lTitle.includes(tLabName)))
-        );
-
-        return isMatch ? sum + (Number(tx.amount) || 0) : sum;
+        const txFamily = labFamily(tx.labId, tx.labName, tx.description);
+        return txFamily === family ? sum + (Number(tx.tokens ?? tx.amount) || 0) : sum;
       }, 0);
 
       const assignedUniTokens = coursePracticalTokens || (isUniversity ? fallbackCred : 0);
@@ -863,10 +862,12 @@ export default function MyLabs() {
 
       let effectiveRemainingTokens = 0;
       if (isUniversity) {
-        // University allocation is assigned once (e.g. 80 for C, 90 for DBMS).
-        // Total available quota is practicalCredit + extra purchased tokens.
-        const totalQuota = Math.max(assignedUniTokens, walletPurchased);
-        effectiveRemainingTokens = Math.max(0, totalQuota - usedTokens);
+        const allocationLeft = walletMatch ? Math.max(0, walletRemainingTokens) : assignedUniTokens;
+        const purchaseAlreadyInWallet = Number(walletMatch?.extraPurchasedTokens || 0) > 0;
+        // A completed purchase must show on this lab even when the university minutes are already used.
+        effectiveRemainingTokens = (!purchaseAlreadyInWallet && txCredits > 0)
+          ? allocationLeft + txCredits
+          : allocationLeft;
       } else if (walletMatch) {
         effectiveRemainingTokens = Number(walletMatch.remainingTokens ?? Math.max(0, walletPurchased - usedTokens));
       } else if (txCredits > 0) {
@@ -1038,12 +1039,17 @@ export default function MyLabs() {
 
     // Fallback (access lookup unavailable): previous client-side combination.
     const combined: any[] = [...allEnrolledMappedLabs];
-    const existingIds = new Set(
-      allEnrolledMappedLabs.map((l) => String(l.id || l.labId || l.title || '').toLowerCase())
+    const fallbackLabKey = (l: any) => String(l.id || l.labId || l.title || '').toLowerCase().replace(/^lab-/, '').replace(/-lab$/, '');
+    const existingIds = new Set(allEnrolledMappedLabs.map(fallbackLabKey));
+    const existingFamilies = new Set(
+      allEnrolledMappedLabs.map((lab) => labFamily(lab.id || lab.labId, lab.title, lab.courseName, lab.courseCode, lab.mappedLabTitle))
     );
 
+    // Tokens bought for a university-assigned lab top up that course card instead of adding a duplicate card.
     purchasedLabsList.forEach((pLab) => {
-      const pId = String(pLab.id || pLab.labId || pLab.title || '').toLowerCase();
+      const pId = fallbackLabKey(pLab);
+      const pFamily = labFamily(pLab.id || pLab.labId, pLab.title, pLab.courseName);
+      if (existingFamilies.has(pFamily)) return;
       if (!existingIds.has(pId)) {
         existingIds.add(pId);
         combined.push(pLab);
